@@ -1,0 +1,293 @@
+// Screens and buttons. A button says what it does with data-a="..." (see ACT); a form with data-f="..." (see FORM).
+const $ = (s, r = document) => r.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const { num, fmt, qtyFmt, isLoose, lineAmt, dayStart } = Core;
+const uid = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+const rs = n => (n < 0 ? '-' : '') + 'Rs ' + fmt(Math.abs(n));             // plain text
+const Rs = n => `<bdi dir="ltr">${rs(n)}</bdi>`;                             // on screen
+const N = v => `<bdi dir="ltr">${esc(v)}</bdi>`;
+const framed = (() => { try { return self !== top; } catch { return true; } })(); // preview inside claude.ai: no printing, no offline install
+const mem = { get(k) { try { return JSON.parse(localStorage.getItem('karyana.' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('karyana.' + k, JSON.stringify(v)); } catch { } } };
+
+let recs = new Map(), G, D, popular = new Map(), saving = true, downloads = null, busy = false;
+const newCart = () => ({ items: [], disc: '', method: 'cash', cust: null, recv: '', paid: '' });
+let cart = Object.assign(newCart(), mem.get('cart')), cartOpen = false;
+const ui = { view: 'bill', cat: 'all', q: '', cq: '', sq: '', low: false, range: 'today', nBills: 15 };
+const byId = id => recs.get(id), shop = () => G.shop || {};
+const pname = p => lang === 'ur' && p.ur ? p.ur : p.name;
+const lname = l => l.pid && byId(l.pid) ? pname(byId(l.pid)) : l.name;
+const locale = () => lang === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB';
+const when = at => new Date(at).toLocaleString(locale(), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+const shopName = () => shop().name || t('myShop');
+
+// ---------- data ----------
+function refresh() {
+  G = Core.group(recs.values()); D = Core.derive(G); popular = new Map();
+  const since = Date.now() - 30 * 864e5;
+  for (const s of G.s) if (!s.void && s.at > since) for (const l of s.items) popular.set(l.pid, (popular.get(l.pid) || 0) + 1);
+}
+async function put(...list) {
+  const u = Date.now(); list = list.map(r => ({ ...r, u }));
+  try { await DB.write(list); } catch { toast(t('saveFail')); return false; }
+  for (const r of list) recs.set(r.id, r);
+  refresh(); return true;
+}
+async function replaceAll(list) {
+  try { await DB.write(list, true); } catch { toast(t('saveFail')); return false; }
+  recs = new Map(list.map(r => [r.id, r])); cart = newCart(); mem.set('cart', cart); refresh(); return true;
+}
+const products = () => G.p.filter(p => !p.off);
+
+// ---------- small pieces ----------
+const btn = (a, label, cls = '', data = '') => `<button type="button" data-a="${a}" class="${cls}" ${data}>${label}</button>`;
+const fld = (id, label, val = '', o = {}) => `<label>${label}${o.small ? `<small>${o.small}</small>` : ''}<input id="f-${id}" name="${id}" value="${esc(val)}" autocomplete="off" ${o.num ? 'inputmode="decimal" dir="ltr"' : ''} ${o.tel ? 'type="tel" dir="ltr"' : ''} ${o.focus ? 'autofocus' : ''} ${o.list ? `list="${o.list}"` : ''}></label>`;
+const sel = (id, label, val, opts) => `<label>${label}<select id="f-${id}" name="${id}">${opts.map(([v, l]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+const seg = (a, val, opts) => `<div class="seg">${opts.map(([v, l]) => btn(a, l, '', `data-v="${v}" aria-pressed="${v === val}"`)).join('')}</div>`;
+const head = title => `<div class="dh"><h2>${title}</h2>${btn('close', t('close'), 'plain')}</div>`;
+const err = '<p class="err" role="alert"></p>';
+let toastT; function toast(m) { const e = $('#toast'); e.textContent = m; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 2600); }
+function show(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d.showModal(); d.scrollTop = 0; $('[autofocus]', d)?.focus(); }
+const hide = () => $('#dlg').close();
+function ask(msg, yes, no = t('cancel')) { // yes -> true, no -> false, closed -> null
+  const d = $('#ask'); d.innerHTML = `<div><p style="margin:0;font-size:18px">${msg}</p><div class="row">${btn('', no, '', 'value="0"')}${btn('', yes, 'red', 'value="1"')}</div></div>`; d.returnValue = ''; d.showModal();
+  return new Promise(ok => { d.onclick = e => { const b = e.target.closest('button'); if (b) d.close(b.value); }; d.onclose = () => ok(d.returnValue === '' ? null : d.returnValue === '1'); });
+}
+class Bad extends Error { }
+function readNum(f, n, blank) { const e = f.elements[n], v = e.value.trim(); if (!v && blank !== undefined) return blank; const x = num(v); if (!(x >= 0) || (blank === undefined && x === 0)) { e.focus(); throw new Bad(t('badNum')); } return x; }
+function readText(f, n) { const e = f.elements[n], v = e.value.trim(); if (!v) { e.focus(); throw new Bad(t('needName')); } return v; }
+
+// ---------- frame ----------
+const ICON = { bill: 'M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6', khata: 'M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM9 4v16M12 9h4', stock: 'M3 8l9-5 9 5v9l-9 5-9-5zM3 8l9 5 9-5M12 13v9', reports: 'M4 20V10M10 20V4M16 20v-8M21 20H3', shop: 'M4 10v10h16V10M3 10l2-6h14l2 6zM10 20v-6h4v6' };
+function render() {
+  const h = document.documentElement; h.lang = lang === 'ro' ? 'ur-Latn' : lang; h.dir = lang === 'ur' ? 'rtl' : 'ltr';
+  $('#shopname').textContent = shopName();
+  $('#langs').innerHTML = LANGS.map(([v, l, s]) => btn('lang', s, '', `data-v="${v}" aria-label="${l}" aria-pressed="${v === lang}"`)).join('');
+  $('#nav').innerHTML = Object.keys(ICON).map(v => btn('go', `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[v]}"/></svg>${t(v)}`, '', `data-v="${v}" ${v === ui.view ? 'aria-current="page"' : ''}`)).join('');
+  const due = !shop().sample && G.s.length && Date.now() - (shop().backupAt || shop().since || 0) > 3 * 864e5;
+  $('#bars').innerHTML = (saving ? '' : `<div class="bar"><span>${t('notSaved')}</span></div>`) + (shop().sample ? `<div class="bar"><span>${t('sampleBar')}</span>${btn('startMine', t('startMine'))}</div>` : framed ? `<div class="bar"><span>${t('preview')}</span></div>` : due ? `<div class="bar"><span>${t('backupDue')}</span>${btn('backup', t('saveBackup'))}</div>` : '');
+  $('#main').innerHTML = VIEW[ui.view]();
+}
+
+// ---------- bill ----------
+const CATS = ['grain', 'oil', 'tea', 'spice', 'snack', 'home', 'other'];
+const match = (p, q) => !q || [p.name, p.ur, p.code].some(s => s && s.toLowerCase().includes(q));
+function found() {
+  const q = ui.q.trim().toLowerCase();
+  return products().filter(p => (q || ui.cat === 'all' || (p.cat || 'other') === ui.cat) && match(p, q)).sort((a, b) => (popular.get(b.id) || 0) - (popular.get(a.id) || 0) || a.name.localeCompare(b.name));
+}
+const left = p => { const s = D.stock.get(p.id) || 0; return s < 0 ? `<small class="owe">${t('checkStock')}</small>` : `<small class="${p.low > 0 && s <= p.low ? 'owe' : ''}">${t('left', { q: N(qtyFmt(s)), u: t(p.unit) })}</small>`; };
+function tiles() {
+  const list = found(), n = {}; for (const l of cart.items) if (l.pid) n[l.pid] = (n[l.pid] || 0) + l.qty;
+  return (list.length ? '' : `<p class="empty">${t(products().length ? 'noItem' : 'emptyItems')}</p>`) + `<div class="tiles">${list.map(p => btn('tap', `<span>${esc(pname(p))}</span><span class="foot"><bdi dir="ltr" class="tag">${p.price > 0 ? fmt(p.price) : t('setPrice')}</bdi>${left(p)}</span>${n[p.id] ? `<span class="count">${N(qtyFmt(n[p.id]))}</span>` : ''}`, 'tile' + (n[p.id] ? ' on' : ''), `data-id="${esc(p.id)}"`)).join('')}${btn('misc', `<span>${t('misc')}</span>`, 'tile new')}${btn('editItem', `<span>${t('addItem')}</span>`, 'tile new')}</div>`;
+}
+function cartHtml() {
+  const T = Core.billTotals(cart.items, cart.disc), c = byId(cart.cust);
+  const lines = cart.items.map((l, i) => `<div class="line">${btn('line', `${esc(lname(l))}<small>${N(qtyFmt(l.qty))} ${t(l.unit)} × ${N(fmt(l.price))}</small>`, 'nm', `data-i="${i}"`)}<div class="step">${isLoose(l.unit) || l.amt != null ? btn('drop', '×', '', `data-i="${i}" aria-label="${t('remove')}"`) : btn('minus', '−', '', `data-i="${i}" aria-label="-1"`) + `<b>${N(qtyFmt(l.qty))}</b>` + btn('plus', '+', '', `data-i="${i}" aria-label="+1"`)}</div>${Rs(lineAmt(l))}</div>`).join('');
+  const extra = cart.method === 'cash' ? `<div class="two">${fld('recv', t('received'), cart.recv, { num: 1 })}<div class="sum"><span>${t('change')}</span><b class="big got" id="change"></b></div></div><div class="row">${[100, 500, 1000, 5000].map(n => btn('note', N(fmt(n)), 'chip grow', `data-v="${n}" style="flex-basis:60px;padding:2px;background:var(--bg)"`)).join('')}</div>`
+    : cart.method === 'udhaar' ? btn('pickCust', c ? `<span>${esc(c.name)}</span><span class="owe">${Rs(D.owed.get(c.id) || 0)}</span>` : t('pick'), 'pick') + fld('paid', t('paidNow'), cart.paid, { num: 1 }) : '';
+  return `<div class="top">${btn('cartClose', t('back'), 'back')}<h2>${t('bill')}</h2>${cart.items.length ? btn('cartClear', t('clear')) : ''}</div>
+  <div class="lines">${lines || `<p class="empty">${t('emptyBill')}</p>`}</div>
+  <div class="pay">${cart.items.length ? `<div class="inl">${fld('disc', t('discount'), cart.disc, { num: 1 })}</div>${seg('method', cart.method, [['cash', t('cash')], ['udhaar', t('udhaar')], ['online', t('online')]])}${extra}` : ''}
+  <div class="sum"><span>${t('total')}</span><b class="big" id="total">${Rs(T.total)}</b></div><p class="err" id="carterr" role="alert"></p>${btn('saveBill', t('saveBill'), 'pri')}</div>`;
+}
+function drawCart() {
+  mem.set('cart', cart); const c = $('#cart'); if (!c) return;
+  const y = $('.lines', c)?.scrollTop || 0; c.innerHTML = cartHtml(); $('.lines', c).scrollTop = y; c.classList.toggle('open', cartOpen);
+  $('#tiles').innerHTML = tiles(); $('#go').innerHTML = goBar(); sums();
+}
+const goBar = () => cart.items.length ? btn('cartOpen', `<span>${t('viewBill')} (${N(cart.items.length)})</span>${Rs(Core.billTotals(cart.items, cart.disc).total)}`, 'pri go') : '';
+function sums() { const T = Core.billTotals(cart.items, cart.disc).total, r = num(cart.recv), c = $('#change'); $('#total').innerHTML = Rs(T); if (c) c.innerHTML = Rs(r > T ? r - T : 0); }
+function setLine(p, qty, price, amt) {
+  const l = { pid: p.id, name: p.name, unit: p.unit, qty, price, cost: p.cost || 0, ...(amt != null ? { amt } : {}) }, i = cart.items.findIndex(x => x.pid === p.id);
+  if (i < 0) cart.items.push(l); else cart.items[i] = l; drawCart();
+}
+function tapItem(p) {
+  if (!(p.price > 0)) return itemForm(p);
+  if (isLoose(p.unit)) return qtyForm(p);
+  const l = cart.items.find(x => x.pid === p.id); if (l && l.amt == null) { l.qty = Core.r3(l.qty + 1); drawCart(); } else setLine(p, 1, p.price);
+}
+function qtyForm(p) {
+  const l = cart.items.find(x => x.pid === p.id), small = p.unit === 'kg' ? '100 g' : '100 ml';
+  const chips = isLoose(p.unit) ? [[.1, small], [.25, t('pao')], [.5, t('half')], [.75, t('tpao')], [1, 1], [2, 2], [5, 5], [10, 10]] : [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [12, 12], [24, 24]];
+  show(`<form data-f="qty" data-id="${esc(p.id)}" ${l?.amt != null ? 'data-rs="1"' : ''}>${head(esc(pname(p)))}<div class="qty">${chips.map(([v, x]) => btn('qchip', `<bdi>${x}</bdi>`, '', `data-v="${v}"`)).join('')}</div>
+  <div class="two">${fld('qty', `${t('qty')} (${t(p.unit)})`, l ? qtyFmt(l.qty) : '', { num: 1, focus: matchMedia('(pointer:fine)').matches })}${fld('rs', t('byRs'), l?.amt ?? '', { num: 1 })}</div>${fld('price', `${t('price')} (${t('per', { u: t(p.unit) })})`, l?.price ?? p.price, { num: 1 })}${err}<button class="pri wide">${t('add')}</button></form>`);
+}
+async function saveBill() {
+  const T = Core.billTotals(cart.items, cart.disc), fail = m => { $('#carterr').textContent = m; };
+  if (busy) return; if (!cart.items.length) return fail(t('needItems'));
+  if (cart.disc.trim() && !(num(cart.disc) >= 0)) return fail(t('badNum'));
+  let paid = T.total;
+  if (cart.method === 'cash' && cart.recv.trim()) { const r = num(cart.recv); if (!(r >= 0)) return fail(t('badNum')); if (r < T.total) return fail(t('short')); }
+  if (cart.method === 'udhaar') { if (!byId(cart.cust)) return fail(t('needCust')); paid = cart.paid.trim() ? num(cart.paid) : 0; if (!(paid >= 0)) return fail(t('badNum')); if (paid > T.total) return fail(t('tooMuch')); }
+  const change = cart.method === 'cash' && num(cart.recv) > T.total ? num(cart.recv) - T.total : 0;
+  busy = true;
+  const s = { id: uid(), k: 's', no: D.nextNo, at: Date.now(), items: cart.items, disc: T.disc, total: T.total, paid, method: cart.method === 'online' ? 'online' : 'cash', cust: cart.method === 'udhaar' ? cart.cust : null };
+  const ok = await put(s); busy = false; if (!ok) return;
+  cart = newCart(); cartOpen = false; mem.set('cart', cart); ui.q = ''; render(); receipt(s, change, true);
+}
+
+// ---------- receipts and sharing ----------
+function receiptHtml(s) {
+  const c = byId(s.cust), T = Core.billTotals(s.items, s.disc), i = shop();
+  return `<div class="rcpt"><h3>${esc(shopName())}</h3>${[i.address, i.phone].filter(Boolean).map(x => `<p>${esc(x)}</p>`).join('')}<p>${t('billNo', { n: N(s.no) })} · ${esc(when(s.at))}</p>${c ? `<p>${esc(c.name)}</p>` : ''}<table>${s.items.map(l => `<tr><td>${esc(lname(l))}<br>${N(qtyFmt(l.qty))} ${t(l.unit)} × ${N(fmt(l.price))}</td><td>${N(fmt(lineAmt(l)))}</td></tr>`).join('')}</table>
+  ${s.disc ? `<div class="sum"><span>${t('subtotal')}</span>${Rs(T.sub)}</div><div class="sum"><span>${t('discount')}</span>${Rs(-s.disc)}</div>` : ''}<div class="sum"><b>${t('total')}</b><b>${Rs(s.total)}</b></div>${s.paid < s.total ? `<div class="sum"><span>${t('paid')}</span>${Rs(s.paid)}</div><div class="sum"><span>${t('udhaar')}</span>${Rs(s.total - s.paid)}</div>` : ''}${c && !s.void ? `<div class="sum"><span>${t('oldBal')}</span>${Rs(D.owed.get(c.id) || 0)}</div>` : ''}<p>${t(s.void ? 'cancelled' : 'thanks')}</p></div>`;
+}
+function receiptText(s) {
+  const c = byId(s.cust);
+  return [shopName(), `${t('billNo', { n: s.no })} · ${when(s.at)}`, '', ...s.items.map(l => `${lname(l)}  ${qtyFmt(l.qty)} ${t(l.unit)} = ${rs(lineAmt(l))}`), '', s.disc ? `${t('discount')}: ${rs(s.disc)}` : null, `${t('total')}: ${rs(s.total)}`, s.paid < s.total ? `${t('paid')}: ${rs(s.paid)}` : null, c ? `${t('oldBal')}: ${rs(D.owed.get(c.id) || 0)}` : null, t('thanks')].filter(x => x !== null).join('\n');
+}
+let shareText = '';
+const share = (text, phone) => { shareText = text; return `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${Core.waPhone(phone, shop().cc || '92')}?text=${encodeURIComponent(text)}">${t('whatsapp')}</a>${btn('copy', t('copy'))}`; };
+function receipt(s, change, fresh) {
+  show(`<div>${fresh ? `<h2 class="got">${t('saved')}</h2>${change ? `<div class="sum"><span>${t('change')}</span><b class="big">${Rs(change)}</b></div>` : ''}${btn('close', t('next'), 'pri wide', 'autofocus')}` : head(t('billNo', { n: N(s.no) }))}${receiptHtml(s)}
+  <div class="row">${share(receiptText(s), byId(s.cust)?.phone)}${framed ? '' : btn('print', t('print'), '', `data-id="${esc(s.id)}"`)}</div>${!fresh && !s.void ? btn('voidBill', t('cancelBill'), 'plain owe', `data-id="${esc(s.id)}"`) : ''}</div>`);
+}
+
+// ---------- khata ----------
+const balHtml = b => b > 0 ? `<b class="owe">${Rs(b)}</b><small>${t('owes')}</small>` : b < 0 ? `<b class="got">${Rs(-b)}</b><small>${t('advance')}</small>` : `<small>${t('clearBal')}</small>`;
+function custRows(q, a) {
+  q = q.trim().toLowerCase();
+  const l = G.c.filter(c => !q || c.name.toLowerCase().includes(q) || (c.phone || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '-')).sort((x, y) => (D.owed.get(y.id) || 0) - (D.owed.get(x.id) || 0) || x.name.localeCompare(y.name));
+  return l.map(c => btn(a, `<span><b>${esc(c.name)}</b><small>${D.last.has(c.id) ? esc(when(D.last.get(c.id))) : N(c.phone || '')}</small></span><span class="end">${balHtml(D.owed.get(c.id) || 0)}</span>`, 'li', `data-id="${esc(c.id)}"`)).join('') || `<p class="empty">${t('noCust')}</p>`;
+}
+function custPage(c) {
+  const b = D.owed.get(c.id) || 0, rows = Core.ledger(G, c.id).reverse();
+  show(`<div>${head(esc(c.name))}<div class="sum"><span>${c.phone ? N(c.phone) : ''}</span><span class="end big">${b < 0 ? t('advance') + ' ' : ''}<span class="${b > 0 ? 'owe' : 'got'}">${Rs(Math.abs(b))}</span></span></div>
+  <div class="row">${btn('entry', t('gotPay'), 'pri', `data-id="${esc(c.id)}" data-v="got"`)}${btn('entry', t('gave'), 'red', `data-id="${esc(c.id)}" data-v="gave"`)}</div>${b > 0 ? `<div class="row">${share(t('dues', { c: c.name, s: shopName(), a: rs(b) }), c.phone).replace(t('whatsapp'), t('remind') + ' (WhatsApp)')}</div>` : ''}
+  <div class="list" style="margin:0">${rows.map(r => btn(r.type === 'bill' ? 'showBill' : 'delEntry', `<span><b>${r.type === 'bill' ? t('billNo', { n: N(r.no) }) : t(r.type === 'got' ? 'gotPay' : 'gave')}</b><small>${esc(when(r.at))}${r.note ? ' · ' + esc(r.note === '@opening' ? t('opening') : r.note) : ''}</small></span><span class="end"><b class="${r.type === 'got' ? 'got' : 'owe'}">${Rs(r.amt)}</b><small>${t('balance')} ${Rs(r.bal)}</small></span>`, 'li', `data-id="${esc(r.id)}"`)).join('') || `<p class="empty">${t('noHist')}</p>`}</div>${btn('editCust', t('editCust'), 'plain', `data-id="${esc(c.id)}"`)}</div>`);
+}
+const custForm = (c, pickIt) => show(`<form data-f="cust" data-id="${esc(c?.id || '')}" ${pickIt ? 'data-pick="1"' : ''}>${head(t(c ? 'editCust' : 'newCust'))}${fld('name', t('name'), c?.name, { focus: 1 })}${fld('phone', t('phone'), c?.phone, { tel: 1 })}${c ? '' : fld('open', t('opening'), '', { num: 1 })}${err}<button class="pri wide">${t('save')}</button></form>`);
+
+// ---------- stock ----------
+function goods() {
+  const q = ui.sq.trim().toLowerCase(), low = p => p.low > 0 && (D.stock.get(p.id) || 0) <= p.low;
+  const l = products().filter(p => match(p, q) && (!ui.low || low(p))).sort((a, b) => low(b) - low(a) || pname(a).localeCompare(pname(b)));
+  return l.map(p => btn('item', `<span><b>${esc(pname(p))}</b>${left(p)}</span><span class="end"><b>${p.price > 0 ? Rs(p.price) : t('setPrice')}</b><small>${t('per', { u: t(p.unit) })}</small></span>`, 'li', `data-id="${esc(p.id)}"`)).join('') || `<p class="empty">${t(products().length ? 'noItem' : 'emptyItems')}</p>`;
+}
+function itemPage(p) {
+  const s = D.stock.get(p.id) || 0, id = `data-id="${esc(p.id)}"`;
+  show(`<div>${head(esc(pname(p)))}<b class="big">${t('left', { q: N(qtyFmt(s)), u: t(p.unit) })}</b><div><div class="kv"><span>${t('price')}</span>${Rs(p.price)}</div><div class="kv"><span>${t('cost')}</span>${Rs(p.cost)}</div></div>${btn('move', t('stockIn'), 'pri wide', id + ' data-v="in"')}<div class="row">${btn('move', t('fixCount'), '', id + ' data-v="adj"')}${btn('move', t('damaged'), '', id + ' data-v="dmg"')}</div>${btn('editItem', t('editItem'), 'plain', id)}</div>`);
+}
+const itemForm = p => show(`<form data-f="item" data-id="${esc(p?.id || '')}">${head(t(p ? 'editItem' : 'addItem'))}${fld('name', t('name'), p?.name, { focus: !p })}${fld('ur', t('urName'), p?.ur)}<div class="two">${sel('unit', t('unit'), p?.unit || 'pcs', ['pcs', 'kg', 'litre', 'pack', 'dozen'].map(u => [u, t(u)]))}${sel('cat', t('group'), p?.cat || 'other', CATS.map(c => [c, t(c)]))}</div><div class="two">${fld('cost', t('cost'), p?.cost || '', { num: 1 })}${fld('price', t('price'), p?.price || '', { num: 1, focus: !!p })}</div><div class="two">${p ? '' : fld('open', t('openQty'), '', { num: 1 })}${fld('low', t('lowAt'), p?.low || '', { num: 1 })}</div>${fld('code', t('barcode'), p?.code)}${err}<button class="pri wide">${t('save')}</button>${p ? btn('delItem', t('remove'), 'plain owe', `data-id="${esc(p.id)}"`) : ''}</form>`);
+
+// ---------- reports ----------
+function range() { const n = Date.now(), a = { today: 0, yesterday: -1, d7: -6, d30: -29 }[ui.range]; return [dayStart(n, a), dayStart(n, ui.range === 'yesterday' ? 0 : 1)]; }
+function chart() {
+  const n = ui.range === 'd30' ? 30 : 7, now = Date.now(), days = Array.from({ length: n }, (_, i) => ({ at: dayStart(now, i - n + 1), v: 0 }));
+  for (const s of G.s) if (!s.void && s.at >= days[0].at) { let i = n - 1; while (i > 0 && s.at < days[i].at) i--; days[i].v += s.total; }
+  const max = Math.max(1, ...days.map(d => d.v)), on = ui.range === 'yesterday' ? n - 2 : n - 1;
+  return `<div class="chart">${days.map((d, i) => `<div class="${i === on ? 'now' : ''}"><i style="height:${d.v ? Math.max(2, d.v / max * 100) : 0}%">${n === 7 ? N(d.v >= 1000 ? (d.v / 1000).toFixed(1) + 'k' : d.v || '') : ''}</i><span>${n === 7 ? esc(new Date(d.at).toLocaleDateString(locale(), { weekday: 'short' })) : (n - 1 - i) % 5 ? '' : new Date(d.at).getDate()}</span></div>`).join('')}</div>`;
+}
+const kv = (l, v, c = '') => `<div class="kv ${c}"><span>${l}</span><b>${v}</b></div>`;
+
+const VIEW = {
+  bill: () => { setTimeout(sums); return `<div class="billing"><div><input id="find" type="search" placeholder="${t('find')}" aria-label="${t('find')}" value="${esc(ui.q)}" autocomplete="off" enterkeyhint="done"><div class="scroll">${['all', ...CATS].filter(c => c === 'all' || products().some(p => (p.cat || 'other') === c)).map(c => btn('cat', t(c), 'chip', `data-v="${c}" aria-pressed="${c === ui.cat}"`)).join('')}</div><div id="tiles">${tiles()}</div><div id="go">${goBar()}</div></div><section class="cart ${cartOpen ? 'open' : ''}" id="cart" aria-label="${t('bill')}">${cartHtml()}</section></div>`; },
+  khata: () => { const o = G.c.map(c => D.owed.get(c.id) || 0).filter(b => b > 0); return `<div class="slab"><div class="fig"><span>${t('toCollect')}</span><b>${Rs(o.reduce((a, b) => a + b, 0))}</b><span>${t('fromN', { n: N(o.length) })}</span></div><div class="row">${btn('newCust', t('newCust'), 'pri')}</div></div><input id="cfind" type="search" placeholder="${t('findCust')}" aria-label="${t('findCust')}" value="${esc(ui.cq)}" autocomplete="off"><div class="list khata" id="custs">${custRows(ui.cq, 'cust')}</div>`; },
+  stock: () => { const ps = products(), v = ps.reduce((a, p) => a + Math.max(0, D.stock.get(p.id) || 0) * (p.cost || 0), 0), low = ps.filter(p => p.low > 0 && (D.stock.get(p.id) || 0) <= p.low).length; return `<div class="slab"><div class="fig"><span>${t('stockVal')}</span><b>${Rs(Math.round(v))}</b></div><div class="row">${btn('editItem', t('addItem'), 'pri')}</div></div><div class="row"><div class="grow"><input id="sfind" type="search" placeholder="${t('find')}" aria-label="${t('find')}" value="${esc(ui.sq)}" autocomplete="off"></div>${btn('low', `<span>${t('lowN')} (${N(low)})</span>`, 'chip', `aria-pressed="${ui.low}"`)}</div><div class="list goods" id="goods">${goods()}</div>`; },
+  reports: () => {
+    const [a, b] = range(), r = Core.report(G, a, b), bills = G.s.filter(s => s.at >= a && s.at < b).sort((x, y) => y.at - x.at), ex = G.x.filter(x => !x.void && x.at >= a && x.at < b).sort((x, y) => y.at - x.at), max = r.top[0]?.amt || 1, none = `<p class="empty">${t('none')}</p>`;
+    return `<div class="slab"><div class="fig"><span>${t('sales')}</span><b>${Rs(r.sales)}</b><span>${t('billsN', { n: N(r.bills) })}</span></div><div class="fig"><span>${t('net')}</span><b>${Rs(r.net)}</b><span>&nbsp;</span></div></div>
+    <div class="scroll" style="padding-top:0">${['today', 'yesterday', 'd7', 'd30'].map(v => btn('range', t(v), 'chip', `data-v="${v}" aria-pressed="${v === ui.range}"`)).join('')}</div>
+    <div class="cols"><section class="full"><h2>${t('byDay')}</h2>${chart()}</section>
+    <section><h2>${t('net')}</h2>${kv(t('gross'), Rs(r.gross))}${kv(t('expenses'), Rs(-r.expenses))}${r.damage ? kv(t('damaged'), Rs(-r.damage)) : ''}${kv(t('net'), Rs(r.net), 'tot')}${r.noCost ? `<p class="mute">${t('noCost', { a: Rs(r.noCost) })}</p>` : ''}</section>
+    <section><h2>${t('moneyIn')}</h2>${kv(t('cashIn'), Rs(r.cash))}${kv(t('online'), Rs(r.online))}${r.collected ? kv(t('collected'), Rs(r.collected), 'sub') : ''}${kv(t('givenU'), `<span class="owe">${Rs(r.udhaar)}</span>`)}${r.bought ? kv(t('bought'), Rs(r.bought)) : ''}</section>
+    <section><h2>${t('topItems')}</h2>${r.top.slice(0, 7).map(x => `<div style="padding:6px 0"><div class="sum"><span>${esc(x.pid ? lname(x) : t('miscName'))} ${x.pid ? `<small class="mute">${N(qtyFmt(x.qty))} ${t(x.unit)}</small>` : ''}</span><b>${Rs(x.amt)}</b></div><div class="hbar" style="width:${Math.max(1, x.amt / max * 100)}%"></div></div>`).join('') || none}</section>
+    <section><div class="sum"><h2>${t('expenses')}</h2>${btn('expense', t('addExp'), 'pri')}</div>${ex.map(x => btn('delExp', `<span><b>${t(x.cat)}</b><small>${esc(when(x.at))}${x.note ? ' · ' + esc(x.note) : ''}</small></span><span class="end"><b>${Rs(x.amt)}</b></span>`, 'li', `data-id="${esc(x.id)}"`)).join('') || none}</section>
+    <section class="full"><h2>${t('bills')}</h2>${bills.slice(0, ui.nBills).map(s => btn('showBill', `<span><b>${t('billNo', { n: N(s.no) })}</b><small>${esc(when(s.at))} · ${s.void ? t('cancelled') : s.cust ? esc(byId(s.cust)?.name) : t(s.method)}</small></span><span class="end"><b class="${s.paid < s.total ? 'owe' : ''}">${Rs(s.total)}</b></span>`, 'li' + (s.void ? ' x' : ''), `data-id="${esc(s.id)}"`)).join('') || none}${bills.length > ui.nBills ? btn('more', t('more'), 'wide') : ''}</section></div>`;
+  },
+  shop: () => { const s = shop(); return `<div class="cols"><form data-f="shop" style="display:grid;gap:12px;align-content:start"><div><h2>${t('shop')}</h2><span class="mute">${t('shopInfo')}</span></div>${fld('name', t('shopName'), s.name)}${fld('phone', t('phone'), s.phone, { tel: 1 })}${fld('address', t('address'), s.address)}${sel('cc', t('country'), s.cc || '92', [['92', 'Pakistan (+92)'], ['91', 'India (+91)']])}${err}<button class="pri wide">${t('save')}</button></form>
+    <section style="display:grid;gap:12px;align-content:start"><h2>${t('backup')}</h2><p style="margin:0;max-width:60ch">${t('backupWhy')}</p><b>${t('lastBackup', { d: s.backupAt ? esc(when(s.backupAt)) : t('never') })}</b>${btn('backup', t('saveBackup'), 'pri wide')}<label class="btn" for="restore">${t('loadBackup')}</label><input id="restore" type="file" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;min-height:1px;height:1px;padding:0"></section></div>`; },
+};
+
+// ---------- buttons ----------
+const startShop = keep => replaceAll([{ id: 'shop', k: 'shop', cc: shop().cc || '92', since: Date.now(), u: Date.now() }, ...(keep ? products().filter(p => SAMPLE_ITEMS.some(a => a[0] === p.name)).map(p => ({ ...p, id: uid(), price: 0, cost: 0, low: 0, u: Date.now() })) : [])]);
+const ACT = {
+  go: b => { location.hash = b.dataset.v; }, lang: b => { lang = b.dataset.v; mem.set('lang', lang); render(); }, close: hide,
+  cat: b => { ui.cat = b.dataset.v; ui.q = ''; const x = $('.scroll').scrollLeft; render(); $('.scroll').scrollLeft = x; }, tap: b => tapItem(byId(b.dataset.id)),
+  misc: () => show(`<form data-f="misc">${head(t('misc'))}${fld('amt', t('amount'), '', { num: 1, focus: 1 })}${fld('name', t('what'), '')}${err}<button class="pri wide">${t('add')}</button></form>`),
+  qchip: b => { const f = b.form; delete f.dataset.rs; f.elements.qty.value = b.dataset.v; f.requestSubmit(); },
+  cartOpen: () => { cartOpen = true; drawCart(); }, cartClose: () => { cartOpen = false; drawCart(); }, cartClear: async () => { if (await ask(t('clear') + '?', t('clear'))) { cart = newCart(); cartOpen = false; drawCart(); } },
+  plus: b => { const l = cart.items[b.dataset.i]; l.qty = Core.r3(l.qty + 1); drawCart(); }, minus: b => { const l = cart.items[b.dataset.i]; l.qty = Core.r3(l.qty - 1); if (l.qty <= 0) cart.items.splice(b.dataset.i, 1); drawCart(); }, drop: b => { cart.items.splice(b.dataset.i, 1); drawCart(); },
+  line: b => { const p = byId(cart.items[b.dataset.i].pid); if (p) qtyForm(p); }, method: b => { cart.method = b.dataset.v; drawCart(); }, note: b => { cart.recv = b.dataset.v; drawCart(); }, saveBill,
+  pickCust: () => show(`<div>${head(t('pick'))}${btn('newCust', t('newCust'), 'pri', 'data-pick="1"')}<input id="pfind" type="search" placeholder="${t('findCust')}" aria-label="${t('findCust')}" autocomplete="off"><div class="list" style="margin:0" id="pcusts">${custRows('', 'picked')}</div></div>`),
+  picked: b => { cart.cust = b.dataset.id; hide(); drawCart(); },
+  copy: async () => { try { await navigator.clipboard.writeText(shareText); toast(t('copied')); } catch { toast(shareText); } },
+  print: b => { $('#print').innerHTML = receiptHtml(byId(b.dataset.id)); window.print(); },
+  showBill: b => receipt(byId(b.dataset.id), 0, false), voidBill: async b => { if (await ask(t('cancelAsk'), t('cancelBill')) && await put({ ...byId(b.dataset.id), void: Date.now() })) { hide(); render(); toast(t('cancelled')); } },
+  cust: b => custPage(byId(b.dataset.id)), newCust: b => custForm(null, b.dataset.pick), editCust: b => custForm(byId(b.dataset.id)),
+  entry: b => show(`<form data-f="entry" data-id="${esc(b.dataset.id)}" data-v="${b.dataset.v}">${head(t(b.dataset.v === 'got' ? 'gotPay' : 'gave'))}<span>${esc(byId(b.dataset.id).name)} · ${t('balance')} ${Rs(D.owed.get(b.dataset.id) || 0)}</span>${fld('amt', t('amount'), '', { num: 1, focus: 1 })}${b.dataset.v === 'got' ? sel('method', t('moneyIn'), 'cash', [['cash', t('cash')], ['online', t('online')]]) : ''}${fld('note', t('note'))}${err}<button class="pri wide">${t('save')}</button></form>`),
+  delEntry: async b => { const e = byId(b.dataset.id); if (await ask(t('delEntry'), t('remove')) && await put({ ...e, void: Date.now() })) { render(); custPage(byId(e.cust)); } },
+  item: b => itemPage(byId(b.dataset.id)), editItem: b => itemForm(byId(b.dataset.id)), low: () => { ui.low = !ui.low; render(); },
+  move: b => { const p = byId(b.dataset.id), v = b.dataset.v, u = ` (${t(p.unit)})`; show(`<form data-f="move" data-id="${esc(p.id)}" data-v="${v}">${head(t({ in: 'stockIn', adj: 'fixCount', dmg: 'damaged' }[v]))}<span>${esc(pname(p))} · ${t('left', { q: N(qtyFmt(D.stock.get(p.id) || 0)), u: t(p.unit) })}</span>${fld('qty', t(v === 'adj' ? 'nowHave' : 'qty') + u, '', { num: 1, focus: 1 })}${v === 'in' ? `<div class="two">${fld('cost', t('cost'), p.cost || '', { num: 1, small: t('per', { u: t(p.unit) }) })}${fld('price', t('price'), p.price || '', { num: 1, small: t('per', { u: t(p.unit) }) })}</div>` : ''}${err}<button class="pri wide">${t('save')}</button></form>`); },
+  delItem: async b => { if (await ask(t('delItem'), t('remove')) && await put({ ...byId(b.dataset.id), off: true })) { cart.items = cart.items.filter(l => l.pid !== b.dataset.id); mem.set('cart', cart); hide(); render(); } },
+  range: b => { ui.range = b.dataset.v; ui.nBills = 15; render(); }, more: () => { ui.nBills += 50; render(); },
+  expense: () => show(`<form data-f="expense">${head(t('addExp'))}${sel('cat', t('what'), 'food', ['food', 'rent', 'power', 'wage', 'transport', 'other'].map(c => [c, t(c)]))}${fld('amt', t('amount'), '', { num: 1, focus: 1 })}${fld('note', t('note'))}${err}<button class="pri wide">${t('save')}</button></form>`),
+  delExp: async b => { if (await ask(t('delExp'), t('remove')) && await put({ ...byId(b.dataset.id), void: Date.now() })) render(); },
+  startMine: async () => { const a = await ask(t('startWhy'), t('keepNames'), t('startEmpty')); if (a !== null && await startShop(a)) { navigator.storage?.persist?.().catch(() => { }); location.hash = 'shop'; ui.view = 'shop'; render(); $('#f-name')?.focus(); } },
+  backup: async () => {
+    const at = Date.now(), d = new Date(), filename = `karyana-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`, data = JSON.stringify({ app: 'karyana', v: 1, at, records: [...recs.values()] });
+    try {
+      if (framed) { if (!downloads) throw 0; await downloads.save({ filename, data }); }
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' })); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+    } catch { return toast(t('saveFail')); }
+    if (await put({ ...shop(), id: 'shop', k: 'shop', backupAt: at })) render();
+  },
+};
+const FORM = {
+  qty: f => { const p = byId(f.dataset.id), price = readNum(f, 'price'); if (f.dataset.rs) { const a = readNum(f, 'rs'); setLine(p, Core.qtyForRupees(a, price), price, a); } else setLine(p, readNum(f, 'qty'), price); hide(); },
+  misc: f => { const a = readNum(f, 'amt'); cart.items.push({ pid: null, name: f.elements.name.value.trim() || t('miscName'), unit: 'pcs', qty: 1, price: a, cost: 0, amt: a }); hide(); drawCart(); },
+  cust: async f => {
+    const old = byId(f.dataset.id), name = readText(f, 'name'), open = old ? 0 : readNum(f, 'open', 0), c = { ...old, id: old?.id || uid(), k: 'c', name, phone: f.elements.phone.value.trim() };
+    if (!await put(c, ...(open ? [{ id: uid(), k: 'e', cust: c.id, dir: 'gave', amt: open, note: '@opening', at: Date.now() }] : []))) return;
+    if (f.dataset.pick) { cart.cust = c.id; hide(); drawCart(); } else { render(); custPage(c); }
+  },
+  entry: async f => { const a = readNum(f, 'amt'), c = byId(f.dataset.id); if (await put({ id: uid(), k: 'e', cust: c.id, dir: f.dataset.v, amt: a, method: f.elements.method?.value || 'cash', note: f.elements.note.value.trim(), at: Date.now() })) { render(); custPage(c); toast(t('done')); } },
+  item: async f => {
+    const old = byId(f.dataset.id), v = f.elements, code = v.code.value.trim(), p = { ...old, id: old?.id || uid(), k: 'p', name: readText(f, 'name'), ur: v.ur.value.trim(), unit: v.unit.value, cat: v.cat.value, cost: readNum(f, 'cost', 0), price: readNum(f, 'price'), low: readNum(f, 'low', 0), code }, open = old ? 0 : readNum(f, 'open', 0);
+    if (code && products().some(x => x.code === code && x.id !== p.id)) { v.code.focus(); throw new Bad(t('dupCode')); }
+    if (await put(p, ...(open ? [{ id: uid(), k: 'm', pid: p.id, type: 'open', qty: open, cost: p.cost, at: Date.now() }] : []))) { for (const l of cart.items) if (l.pid === p.id && l.unit !== p.unit) l.unit = p.unit; hide(); render(); toast(t('done')); }
+  },
+  move: async f => {
+    const p = byId(f.dataset.id), v = f.dataset.v, q = readNum(f, 'qty', v === 'adj' && f.elements.qty.value.trim() === '0' ? 0 : undefined), out = [];
+    const m = { id: uid(), k: 'm', pid: p.id, type: v, cost: p.cost, at: Date.now(), qty: v === 'adj' ? Core.r3(q - (D.stock.get(p.id) || 0)) : v === 'dmg' ? -q : q };
+    if (v === 'in') { m.cost = readNum(f, 'cost', 0); out.push({ ...p, cost: m.cost || p.cost, price: readNum(f, 'price', p.price) }); }
+    if (await put(m, ...out)) { hide(); render(); toast(t('done')); }
+  },
+  expense: async f => { const a = readNum(f, 'amt'); if (await put({ id: uid(), k: 'x', cat: f.elements.cat.value, amt: a, note: f.elements.note.value.trim(), at: Date.now() })) { hide(); render(); toast(t('done')); } },
+  shop: async f => { const v = f.elements; if (await put({ ...shop(), id: 'shop', k: 'shop', name: v.name.value.trim(), phone: v.phone.value.trim(), address: v.address.value.trim(), cc: v.cc.value })) { render(); toast(t('done')); } },
+};
+
+// ---------- events ----------
+addEventListener('click', e => { const b = e.target.closest?.('[data-a]'); if (b && ACT[b.dataset.a]) ACT[b.dataset.a](b); });
+addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target; if (busy || !FORM[f.dataset.f]) return; busy = true; const p = $('.err', f); if (p) p.textContent = '';
+  try { await FORM[f.dataset.f](f); } catch (x) { if (!(x instanceof Bad)) { busy = false; throw x; } p.textContent = x.message; } busy = false;
+});
+addEventListener('input', e => {
+  const i = e.target, v = i.value;
+  if (i.id === 'find') { ui.q = v; $('#tiles').innerHTML = tiles(); } else if (i.id === 'cfind') { ui.cq = v; $('#custs').innerHTML = custRows(v, 'cust'); } else if (i.id === 'pfind') $('#pcusts').innerHTML = custRows(v, 'picked'); else if (i.id === 'sfind') { ui.sq = v; $('#goods').innerHTML = goods(); }
+  else if (i.closest('#cart')) { cart[i.name] = v; mem.set('cart', cart); $('#carterr').textContent = ''; sums(); }
+  else if (i.form?.dataset.f === 'qty') { const f = i.form, x = f.elements, pr = num(x.price.value); if (i.name === 'rs') f.dataset.rs = 1; if (i.name === 'qty') delete f.dataset.rs; if (f.dataset.rs) x.qty.value = num(x.rs.value) > 0 && pr > 0 ? qtyFmt(Core.qtyForRupees(num(x.rs.value), pr)) : ''; else x.rs.value = num(x.qty.value) > 0 && pr > 0 ? Core.r2(num(x.qty.value) * pr) : ''; }
+});
+addEventListener('change', async e => {
+  if (e.target.id !== 'restore' || !e.target.files[0]) return; const file = e.target.files[0]; e.target.value = '';
+  let list; try { list = Core.readBackup(await file.text()); } catch { return ask(t('badBackup'), t('close'), t('back')); }
+  if (await ask(t('restoreAsk', { b: list.filter(r => r.k === 's').length, c: list.filter(r => r.k === 'c').length }), t('replace')) && await replaceAll(list)) { render(); toast(t('restored')); }
+});
+addEventListener('keydown', e => { // a barcode scanner types the code and presses Enter
+  if (e.target.id === 'find' && e.key === 'Enter') { const q = ui.q.trim(), l = found(), p = products().find(x => x.code && x.code === q) || (q && l.length === 1 ? l[0] : null); if (p) { ui.q = ''; e.target.value = ''; e.preventDefault(); tapItem(p); drawCart(); } }
+  else if (ui.view === 'bill' && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]') && !/INPUT|SELECT/.test(e.target.tagName)) $('#find')?.focus();
+});
+$('#dlg').addEventListener('click', e => { if (e.target === $('#dlg')) hide(); });
+const route = () => { const v = location.hash.slice(1); ui.view = VIEW[v] ? v : 'bill'; cartOpen = false; render(); scrollTo(0, 0); };
+addEventListener('hashchange', route);
+DB.onOther = async () => { try { recs = new Map((await DB.all()).map(r => [r.id, r])); refresh(); if (!$('#dlg').open && !$('#cart')?.contains(document.activeElement)) render(); } catch { } };
+
+(async () => {
+  lang = LANGS.some(l => l[0] === mem.get('lang')) ? mem.get('lang') : 'en';
+  saving = await DB.open(); let list = [];
+  try { list = await DB.all(); } catch { saving = false; DB.h = null; }
+  if (!list.length) { list = [{ id: 'shop', k: 'shop', sample: true, name: 'Sample Karyana Store', phone: '0300 5550100', address: 'Main Bazaar', cc: '92' }, ...sampleRecords(Date.now())]; try { await DB.write(list); } catch { saving = false; } }
+  recs = new Map(list.map(r => [r.id, r])); refresh(); route();
+  if (framed) { try { downloads = await window.claude?.use?.('downloads'); } catch { } } else if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+})();
