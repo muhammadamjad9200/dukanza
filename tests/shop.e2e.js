@@ -1,6 +1,6 @@
 // Uses the real app like a shopkeeper. Run: node tests/shop.e2e.js [folder for screenshots]
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert/strict');
-const dir = path.join(__dirname, '../app'), out = process.argv[2];
+const dir = path.join(__dirname, '../docs'), out = process.argv[2];
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', woff2: 'font/woff2', webmanifest: 'application/manifest+json' };
 (async () => {
   const srv = http.createServer((q, r) => { const f = path.join(dir, decodeURI(q.url.split('?')[0]).replace(/\/$/, '/index.html')); if (!f.startsWith(dir) || !fs.existsSync(f)) return r.writeHead(404).end(); r.writeHead(200, { 'content-type': types[f.split('.').pop()] }); fs.createReadStream(f).pipe(r); }).listen(0);

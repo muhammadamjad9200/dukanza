@@ -3,9 +3,9 @@
 Billing, udhaar khata, stock and profit for a small karyana store. Works on phone and computer, without internet once it has been opened, in English, Roman Urdu and Urdu.
 
 ## Where things are
-- `app/` is the whole app. It needs no build step: put this folder on any https web host.
-- `app/core.js` holds the calculations, `i18n.js` every word on screen, `sample.js` the example shop, `db.js` saving, `app.js` the screens, `sw.js` offline use.
-- When any file in `app/` changes, also change `VERSION` in `app/sw.js`, or phones keep the old one.
+- `docs/` is the whole app (GitHub Pages serves a folder with this name). It needs no build step: put this folder on any https web host.
+- `docs/core.js` holds the calculations, `i18n.js` every word on screen, `sample.js` the example shop, `db.js` saving, `app.js` the screens, `sw.js` offline use.
+- When any file in `docs/` changes, also change `VERSION` in `docs/sw.js`, or phones keep the old one.
 
 ## Checks
 - `node --test tests/core.test.js` checks the calculations.

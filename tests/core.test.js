@@ -1,5 +1,5 @@
 const test = require('node:test'), eq = require('node:assert/strict').deepEqual, { throws } = require('node:assert/strict');
-const C = require('../app/core.js');
+const C = require('../docs/core.js');
 const sale = o => ({ k: 's', id: Math.random() + '', no: 1, at: 100, items: [], total: 0, paid: 0, method: 'cash', ...o });
 const line = o => ({ pid: 'a', name: 'A', unit: 'kg', qty: 1, price: 100, cost: 80, ...o });
 
