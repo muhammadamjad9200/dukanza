@@ -43,10 +43,10 @@
   }
 
   function derive(g) {
-    const stock = new Map(), owed = new Map(), last = new Map();
+    const stock = new Map(), owed = new Map(), last = new Map(), counted = new Set(); // counted: items whose stock the shop keeps
     const add = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
     let no = 0;
-    for (const m of g.m) if (!m.void) add(stock, m.pid, m.qty);
+    for (const m of g.m) if (!m.void) { add(stock, m.pid, m.qty); counted.add(m.pid); }
     for (const s of g.s) {
       no = Math.max(no, s.no || 0);
       if (s.void) continue;
@@ -60,7 +60,7 @@
     }
     for (const [k, v] of stock) stock.set(k, r3(v));
     for (const [k, v] of owed) owed.set(k, r2(v));
-    return { stock, owed, last, nextNo: no + 1 };
+    return { stock, owed, last, counted, nextNo: no + 1 };
   }
 
   // One customer's history, oldest first, with the balance after each line.
@@ -125,7 +125,7 @@
     for (const r of b.records) {
       if (!r || typeof r.id !== 'string' || !r.id || ids.has(r.id) || !KINDS.includes(r.k)) bad();
       ids.add(r.id);
-      if (r.k === 'p' && !(typeof r.name === 'string' && n(r.price) && n(r.cost))) bad();
+      if (r.k === 'p' && !(typeof r.name === 'string' && n(r.price) && n(r.cost) && (!r.img || /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(r.img)))) bad();
       if (r.k === 'c' && typeof r.name !== 'string') bad();
       if (r.k === 's' && !(n(r.at) && n(r.total) && n(r.paid) && Array.isArray(r.items) && r.items.every(l => l && n(l.qty) && n(l.price)))) bad();
       if ((r.k === 'e' || r.k === 'x') && !(n(r.at) && n(r.amt))) bad();
