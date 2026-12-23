@@ -14,7 +14,7 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 
   await act('lang', '[data-v=en]').click(); ok('all screens in 3 languages, no sideways scroll');
 
   // start own shop, empty
-  await act('startMine').click(); await p.locator('#ask button[value="0"]').click(); await p.waitForFunction(() => !shop().sample && document.activeElement.id === 'f-name'); await p.fill('#f-name', 'Test <b>Store'); await p.click('form[data-f=shop] .pri'); await p.waitForFunction(() => document.querySelector('#shopname').textContent === 'Test <b>Store');
+  await act('go', '[data-v=bill]').click(); await p.waitForSelector('.tile'); await act('startMine').click(); await p.locator('#ask button[value="0"]').click(); await p.waitForFunction(() => !shop().sample && document.activeElement.id === 'f-name'); await p.waitForTimeout(300); assert.equal(await ev('document.activeElement.id'), 'f-name'); await p.fill('#f-name', 'Test <b>Store'); await p.click('form[data-f=shop] .pri'); await p.waitForFunction(() => document.querySelector('#shopname').textContent === 'Test <b>Store');
   const item = async o => { await act('go', '[data-v=stock]').click(); await act('editItem').click(); for (const k in o) k === 'unit' ? await p.selectOption('#f-unit', o[k]) : await p.fill('#f-' + k, o[k]); await p.click('form[data-f=item] .pri'); await p.waitForFunction(() => !document.querySelector('#dlg').open); };
   await item({ name: 'Sugar', unit: 'kg', cost: '140', price: '160', open: '20', low: '5' }); await item({ name: 'Soap', cost: '90', price: '100', open: '10', code: '8961234567890' }); ok('items added');
   await act('go', '[data-v=bill]').click();

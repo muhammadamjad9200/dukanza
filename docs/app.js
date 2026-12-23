@@ -223,7 +223,7 @@ const ACT = {
   range: b => { ui.range = b.dataset.v; ui.nBills = 15; render(); }, more: () => { ui.nBills += 50; render(); },
   expense: () => show(`<form data-f="expense">${head(t('addExp'))}${sel('cat', t('what'), 'food', ['food', 'rent', 'power', 'wage', 'transport', 'other'].map(c => [c, t(c)]))}${fld('amt', t('amount'), '', { num: 1, focus: 1 })}${fld('note', t('note'))}${err}<button class="pri wide">${t('save')}</button></form>`),
   delExp: async b => { if (await ask(t('delExp'), t('remove')) && await put({ ...byId(b.dataset.id), void: Date.now() })) render(); },
-  startMine: async () => { const a = await ask(t('startWhy'), t('keepNames'), t('startEmpty')); if (a !== null && await startShop(a)) { navigator.storage?.persist?.().catch(() => { }); location.hash = 'shop'; ui.view = 'shop'; render(); $('#f-name')?.focus(); } },
+  startMine: async () => { const a = await ask(t('startWhy'), t('keepNames'), t('startEmpty')); if (a !== null && await startShop(a)) { navigator.storage?.persist?.().catch(() => { }); history.replaceState(null, '', '#shop'); ui.view = 'shop'; render(); /* no hashchange, so the name box keeps the cursor */ $('#f-name')?.focus(); } },
   backup: async () => {
     const at = Date.now(), d = new Date(), filename = `dukanza-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`, data = JSON.stringify({ app: 'karyana', v: 1, at, records: [...recs.values()] });
     try {
