@@ -49,3 +49,13 @@ test('backup: good file accepted, broken files refused', () => {
   eq(C.readBackup(f([p])), [p]);
   for (const t of ['nope', '{}', 'null', f([p, p]), f([{ ...p, price: '<b>' }]), f([{ id: 'z', k: 'evil' }]), f([null])]) throws(() => C.readBackup(t));
 });
+test('khata: took - paid = still owes, for every customer', () => {
+  const day = 864e5, now = 100 * day, e = (id, dir, amt, at) => ({ k: 'e', id, cust: 'c', dir, amt, at });
+  const g = C.group([sale({ cust: 'c', total: 1000, paid: 200, at: 10 * day }), e('1', 'got', 300, 20 * day), e('2', 'gave', 150.5, 30 * day), { ...e('3', 'got', 999, 40 * day), void: 1 }]);
+  const l = C.ledgers(g).get('c'); eq([l.took, l.paid, l.bal, l.paidAt / day, l.since / day], [950.5, 300, 650.5, 20, 10]); eq(l.bal, C.derive(g).owed.get('c')); eq(l.took - l.paid, l.bal);
+  eq([C.isLate(l, '', now), C.isLate(l, '', 45 * day), C.isLate({ ...l, bal: 0 }, '', now), C.isLate(l, '1970-01-02', 45 * day)], [true, false, false, true]); eq(C.isLate(l, '1970-04-20', now), false);
+});
+test('money at the counter pays the bill, then old udhaar', () => {
+  eq(C.splitPaid(500, 300, 1000), { bill: 300, extra: 200, left: 800, tooMuch: false }); eq(C.splitPaid(100, 300, 1000), { bill: 100, extra: 0, left: 1200, tooMuch: false });
+  eq(C.splitPaid(1300, 300, 1000).left, 0); eq(C.splitPaid(1301, 300, 1000).tooMuch, true); eq(C.splitPaid(301, 300, -50).tooMuch, true);
+});

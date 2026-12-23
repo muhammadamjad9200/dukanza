@@ -4,7 +4,7 @@ Billing, udhaar khata, stock and profit for a small karyana store. Works on phon
 
 ## Where things are
 - `docs/` is the whole app (GitHub Pages serves a folder with this name). It needs no build step: put this folder on any https web host.
-- `docs/core.js` holds the calculations, `words.js` understands spoken and typed orders, `catalog.js` is the ready item list, `entry.js` the fast entry screens, `i18n.js` every word on screen, `sample.js` the example shop, `db.js` saving, `app.js` the screens, `sw.js` offline use.
+- `docs/core.js` holds the calculations, `words.js` understands spoken and typed orders, `catalog.js` is the ready item list and draws the pictures, `brands.js` the brands sold in Pakistan (plain drawn packets, not company logos), `entry.js` the fast entry screens, `i18n.js` every word on screen, `sample.js` the example shop, `db.js` saving, `app.js` the screens, `sw.js` offline use.
 - When any file in `docs/` changes, also change `VERSION` in `docs/sw.js`, or phones keep the old one.
 
 ## Checks

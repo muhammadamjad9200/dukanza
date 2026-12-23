@@ -9,10 +9,10 @@ const N = v => `<bdi dir="ltr">${esc(v)}</bdi>`;
 const framed = (() => { try { return self !== top; } catch { return true; } })(); // preview inside claude.ai: no printing, no offline install
 const mem = { get(k) { try { return JSON.parse(localStorage.getItem('karyana.' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('karyana.' + k, JSON.stringify(v)); } catch { } } };
 
-let recs = new Map(), G, D, popular = new Map(), saving = true, downloads = null, busy = false;
+let recs = new Map(), G, D, L, popular = new Map(), saving = true, downloads = null, busy = false;
 const newCart = () => ({ items: [], disc: '', method: 'cash', cust: null, recv: '', paid: '' });
 let cart = Object.assign(newCart(), mem.get('cart')), cartOpen = false;
-const ui = { view: 'bill', cat: 'all', q: '', cq: '', sq: '', low: false, range: 'today', nBills: 15 };
+const ui = { ktab: 'cust', kf: 'all', nPays: 40, view: 'bill', cat: 'all', q: '', cq: '', sq: '', low: false, range: 'today', nBills: 15 };
 const byId = id => recs.get(id), shop = () => G.shop || {};
 const pname = p => lang === 'ur' && p.ur ? p.ur : p.name;
 const lname = l => l.pid && byId(l.pid) ? pname(byId(l.pid)) : l.name;
@@ -22,7 +22,7 @@ const shopName = () => shop().name || t('myShop');
 
 // ---------- data ----------
 function refresh() {
-  G = Core.group(recs.values()); D = Core.derive(G); popular = new Map();
+  G = Core.group(recs.values()); D = Core.derive(G); L = Core.ledgers(G); popular = new Map();
   const since = Date.now() - 30 * 864e5;
   for (const s of G.s) if (!s.void && s.at > since) for (const l of s.items) popular.set(l.pid, (popular.get(l.pid) || 0) + 1);
 }
@@ -90,7 +90,7 @@ function cartHtml() {
   const T = Core.billTotals(cart.items, cart.disc), c = byId(cart.cust);
   const lines = cart.items.map((l, i) => `<div class="line">${btn('line', `${pic(byId(l.pid) || { name: l.name })}<span>${esc(lname(l))}<small>${N(qtyFmt(l.qty))} ${t(l.unit)} × ${N(fmt(l.price))}</small></span>`, 'nm', `data-i="${i}"`)}<div class="step">${isLoose(l.unit) || l.amt != null ? btn('drop', '×', '', `data-i="${i}" aria-label="${t('remove')}"`) : btn('minus', '−', '', `data-i="${i}" aria-label="-1"`) + `<b>${N(qtyFmt(l.qty))}</b>` + btn('plus', '+', '', `data-i="${i}" aria-label="+1"`)}</div>${Rs(lineAmt(l))}</div>`).join('');
   const extra = cart.method === 'cash' ? `<div class="two">${fld('recv', t('received'), cart.recv, { num: 1 })}<div class="sum"><span>${t('change')}</span><b class="big got" id="change"></b></div></div><div class="row">${[100, 500, 1000, 5000].map(n => btn('note', N(fmt(n)), 'chip grow', `data-v="${n}" style="flex-basis:60px;padding:2px;background:var(--bg)"`)).join('')}</div>`
-    : cart.method === 'udhaar' ? btn('pickCust', c ? `<span>${esc(c.name)}</span><span class="owe">${Rs(D.owed.get(c.id) || 0)}</span>` : t('pick'), 'pick') + fld('paid', t('paidNow'), cart.paid, { num: 1 }) : '';
+    : cart.method === 'udhaar' ? btn('pickCust', c ? `<span>${esc(c.name)}</span><span class="owe">${Rs(D.owed.get(c.id) || 0)}</span>` : t('pick'), 'pick') + fld('paid', t('paidNow'), cart.paid, { num: 1 }) + '<div class="calc" id="calc"></div>' : '';
   return `<div class="top">${btn('cartClose', t('back'), 'back')}<h2>${t('bill')}</h2>${cart.items.length ? btn('hold', t('hold')) + btn('cartClear', t('clear')) : ''}</div>
   <div class="lines">${lines || `<p class="empty">${t('emptyBill')}</p>`}</div>
   <div class="pay">${cart.items.length ? `<div class="inl">${fld('disc', t('discount'), cart.disc, { num: 1 })}</div>${seg('method', cart.method, [['cash', t('cash')], ['udhaar', t('udhaar')], ['online', t('online')]])}${extra}` : ''}
@@ -102,7 +102,7 @@ function drawCart() {
   $('#tiles').innerHTML = tiles(); $('#go').innerHTML = goBar(); sums();
 }
 const goBar = () => cart.items.length ? btn('cartOpen', `<span>${t('viewBill')} (${N(cart.items.length)})</span>${Rs(Core.billTotals(cart.items, cart.disc).total)}`, 'go') : '';
-function sums() { const T = Core.billTotals(cart.items, cart.disc).total, r = num(cart.recv), c = $('#change'); $('#total').innerHTML = Rs(T); if (c) c.innerHTML = Rs(r > T ? r - T : 0); }
+function sums() { const T = Core.billTotals(cart.items, cart.disc).total, r = num(cart.recv), c = $('#change'); $('#total').innerHTML = Rs(T); if (c) c.innerHTML = Rs(r > T ? r - T : 0); const k = $('#calc'), who = byId(cart.cust); if (k) k.innerHTML = who ? (o => { const g = num(cart.paid) || 0, x = Core.splitPaid(g, T, o); return `<div><span>${t('oldOwe')}</span>${Rs(o)}</div><div><span>+ ${t('thisBill')}</span>${Rs(T)}</div><div class="got"><span>− ${t('paidNow')}</span>${Rs(g)}</div><div class="tot"><span>${x.left < 0 ? t('advance') : t('oweNow')}</span><b>${Rs(Math.abs(x.left))}</b></div>`; })(owed(who)) : ''; }
 function setLine(p, qty, price, amt) {
   const l = { pid: p.id, name: p.name, unit: p.unit, qty, price, cost: p.cost || 0, ...(amt != null ? { amt } : {}) }, i = cart.items.findIndex(x => x.pid === p.id);
   if (i < 0) cart.items.push(l); else cart.items[i] = l; drawCart();
@@ -128,47 +128,82 @@ async function saveBill() {
   const T = Core.billTotals(cart.items, cart.disc), fail = m => { $('#carterr').textContent = m; };
   if (busy) return; if (!cart.items.length) return fail(t('needItems'));
   if (cart.disc.trim() && !(num(cart.disc) >= 0)) return fail(t('badNum'));
-  let paid = T.total;
+  let paid = T.total, extra = 0, done = false;
   if (cart.method === 'cash' && cart.recv.trim()) { const r = num(cart.recv); if (!(r >= 0)) return fail(t('badNum')); if (r < T.total) return fail(t('short')); }
-  if (cart.method === 'udhaar') { if (!byId(cart.cust)) return fail(t('needCust')); paid = cart.paid.trim() ? num(cart.paid) : 0; if (!(paid >= 0)) return fail(t('badNum')); if (paid > T.total) return fail(t('tooMuch')); }
+  if (cart.method === 'udhaar') { if (!byId(cart.cust)) return fail(t('needCust')); paid = cart.paid.trim() ? num(cart.paid) : 0; if (!(paid >= 0)) return fail(t('badNum')); const x = Core.splitPaid(paid, T.total, owed(byId(cart.cust))); if (x.tooMuch) return fail(t('tooMuch')); paid = x.bill; extra = x.extra; done = x.left <= 0 && !!byId(cart.cust).due; }
   const change = cart.method === 'cash' && num(cart.recv) > T.total ? num(cart.recv) - T.total : 0;
   busy = true;
   const s = { id: uid(), k: 's', no: D.nextNo, at: Date.now(), items: cart.items, disc: T.disc, total: T.total, paid, method: cart.method === 'online' ? 'online' : 'cash', cust: cart.method === 'udhaar' ? cart.cust : null };
-  const ok = await put(s); busy = false; if (!ok) return;
-  cart = newCart(); cartOpen = false; mem.set('cart', cart); ui.q = ''; render(); receipt(s, change, true);
+  const ok = await put(s, ...(extra ? [{ id: uid(), k: 'e', cust: s.cust, dir: 'got', amt: extra, method: 'cash', note: '', no: s.no, at: s.at + 1 }] : []), ...(done ? [{ ...byId(s.cust), due: '' }] : [])); busy = false; if (!ok) return;
+  cart = newCart(); cartOpen = false; mem.set('cart', cart); ui.q = ''; render(); receipt(s, change, true, extra);
 }
 
 // ---------- receipts and sharing ----------
+// Money given with a bill beyond its total was saved as its own payment, so the receipt and a cancel must include it.
+const withBill = s => s.cust ? G.e.filter(e => e.no === s.no && e.cust === s.cust && !e.void) : [], paidAll = s => Core.r2(s.paid + withBill(s).reduce((a, e) => a + e.amt, 0));
 function receiptHtml(s) {
   const c = byId(s.cust), T = Core.billTotals(s.items, s.disc), i = shop();
   return `<div class="rcpt"><h3>${esc(shopName())}</h3>${[i.address, i.phone].filter(Boolean).map(x => `<p>${esc(x)}</p>`).join('')}<p>${t('billNo', { n: N(s.no) })} · ${esc(when(s.at))}</p>${c ? `<p>${esc(c.name)}</p>` : ''}<table>${s.items.map(l => `<tr><td>${esc(lname(l))}<br>${N(qtyFmt(l.qty))} ${t(l.unit)} × ${N(fmt(l.price))}</td><td>${N(fmt(lineAmt(l)))}</td></tr>`).join('')}</table>
-  ${s.disc ? `<div class="sum"><span>${t('subtotal')}</span>${Rs(T.sub)}</div><div class="sum"><span>${t('discount')}</span>${Rs(-s.disc)}</div>` : ''}<div class="sum"><b>${t('total')}</b><b>${Rs(s.total)}</b></div>${s.paid < s.total ? `<div class="sum"><span>${t('paid')}</span>${Rs(s.paid)}</div><div class="sum"><span>${t('udhaar')}</span>${Rs(s.total - s.paid)}</div>` : ''}${c && !s.void ? `<div class="sum"><span>${t('oldBal')}</span>${Rs(D.owed.get(c.id) || 0)}</div>` : ''}<p>${t(s.void ? 'cancelled' : 'thanks')}</p></div>`;
+  ${s.disc ? `<div class="sum"><span>${t('subtotal')}</span>${Rs(T.sub)}</div><div class="sum"><span>${t('discount')}</span>${Rs(-s.disc)}</div>` : ''}<div class="sum"><b>${t('total')}</b><b>${Rs(s.total)}</b></div>${c ? `<div class="sum"><span>${t('paid')}</span>${Rs(paidAll(s))}</div>` : ''}${s.paid < s.total ? `<div class="sum"><span>${t('udhaar')}</span>${Rs(Core.r2(s.total - s.paid))}</div>` : ''}${c && !s.void ? `<div class="sum"><span>${t('oldBal')}</span>${Rs(D.owed.get(c.id) || 0)}</div>` : ''}<p>${t(s.void ? 'cancelled' : 'thanks')}</p></div>`;
 }
 function receiptText(s) {
   const c = byId(s.cust);
-  return [shopName(), `${t('billNo', { n: s.no })} · ${when(s.at)}`, '', ...s.items.map(l => `${lname(l)}  ${qtyFmt(l.qty)} ${t(l.unit)} = ${rs(lineAmt(l))}`), '', s.disc ? `${t('discount')}: ${rs(s.disc)}` : null, `${t('total')}: ${rs(s.total)}`, s.paid < s.total ? `${t('paid')}: ${rs(s.paid)}` : null, c ? `${t('oldBal')}: ${rs(D.owed.get(c.id) || 0)}` : null, t('thanks')].filter(x => x !== null).join('\n');
+  return [shopName(), `${t('billNo', { n: s.no })} · ${when(s.at)}`, '', ...s.items.map(l => `${lname(l)}  ${qtyFmt(l.qty)} ${t(l.unit)} = ${rs(lineAmt(l))}`), '', s.disc ? `${t('discount')}: ${rs(s.disc)}` : null, `${t('total')}: ${rs(s.total)}`, c ? `${t('paid')}: ${rs(paidAll(s))}` : null, c ? `${t('oldBal')}: ${rs(D.owed.get(c.id) || 0)}` : null, t('thanks')].filter(x => x !== null).join('\n');
 }
 let shareText = '';
 const share = (text, phone) => { shareText = text; return `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${Core.waPhone(phone, shop().cc || '92')}?text=${encodeURIComponent(text)}">${t('whatsapp')}</a>${btn('copy', t('copy'))}`; };
-function receipt(s, change, fresh) {
-  show(`<div>${fresh ? `<div class="okay"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24"/><path d="M14 25l7 7 14-15"/></svg><h2>${t('saved')}</h2></div>${change ? `<div class="sum"><span>${t('change')}</span><b class="big">${Rs(change)}</b></div>` : ''}${btn('close', t('next'), 'go2 wide', 'autofocus')}` : head(t('billNo', { n: N(s.no) }))}${receiptHtml(s)}
+function receipt(s, change, fresh, extra) {
+  show(`<div>${fresh ? `<div class="okay"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24"/><path d="M14 25l7 7 14-15"/></svg><h2>${t('saved')}</h2></div>${change ? `<div class="sum"><span>${t('change')}</span><b class="big">${Rs(change)}</b></div>` : ''}${s.cust ? `<div class="slip"><div><span>${t('oldOwe')}</span><b>${Rs(Core.r2(owed(byId(s.cust)) - s.total + s.paid + (extra || 0)))}</b></div><div class="owe"><span>${t('thisBill')}</span><b dir="ltr">+ ${Rs(s.total)}</b></div><div class="got"><span>${t('paidNow')}</span><b dir="ltr">− ${Rs(Core.r2(s.paid + (extra || 0)))}</b></div><div class="tot"><span>${t('oweNow')}</span><b>${Rs(owed(byId(s.cust)))}</b></div></div>` : ''}${btn('close', t('next'), 'go2 wide', 'autofocus')}` : head(t('billNo', { n: N(s.no) }))}${receiptHtml(s)}
   <div class="row">${share(receiptText(s), byId(s.cust)?.phone)}${framed ? '' : btn('print', t('print'), '', `data-id="${esc(s.id)}"`)}</div>${!fresh && !s.void ? btn('voidBill', t('cancelBill'), 'plain owe', `data-id="${esc(s.id)}"`) : ''}</div>`);
 }
 
 // ---------- khata ----------
-const balHtml = b => b > 0 ? `<b class="owe">${Rs(b)}</b><small>${t('owes')}</small>` : b < 0 ? `<b class="got">${Rs(-b)}</b><small>${t('advance')}</small>` : `<small>${t('clearBal')}</small>`;
+// took - paid = still owes. Every place that shows a balance shows where it came from.
+const owed = c => D.owed.get(c.id) || 0, late = c => Core.isLate(L.get(c.id), c.due, Date.now());
+const dstr = at => new Date(at).toLocaleDateString(locale(), { day: 'numeric', month: 'short', ...(new Date(at).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+const isoDay = at => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const dueAt = c => new Date(c.due + 'T12:00').getTime();
+const balHtml = b => b > 0 ? `<b class="owe">${Rs(b)}</b><small>${t('owes')}</small>` : b < 0 ? `<b class="got">${Rs(-b)}</b><small>${t('advance')}</small>` : `<small class="got">${t('clearBal')}</small>`;
 function custRows(q, a) {
-  q = q.trim().toLowerCase();
-  const l = G.c.filter(c => !q || c.name.toLowerCase().includes(q) || (c.phone || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '-')).sort((x, y) => (D.owed.get(y.id) || 0) - (D.owed.get(x.id) || 0) || x.name.localeCompare(y.name));
-  return l.map(c => btn(a, `${face(c)}<span><b>${esc(c.name)}</b><small>${D.last.has(c.id) ? esc(when(D.last.get(c.id))) : N(c.phone || '')}</small></span><span class="end">${balHtml(D.owed.get(c.id) || 0)}</span>`, 'li pic3', `data-id="${esc(c.id)}"`)).join('') || `<p class="empty">${t('noCust')}</p>`;
+  q = q.trim().toLowerCase(); const main = a === 'cust', f = main ? ui.kf : 'all';
+  const l = G.c.filter(c => (!q || c.name.toLowerCase().includes(q) || Words.plain(c.name).includes(Words.plain(q)) || (c.phone || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '-')) && (f === 'all' || (f === 'owe' ? owed(c) > 0 : f === 'late' ? late(c) : owed(c) <= 0))).sort((x, y) => owed(y) - owed(x) || x.name.localeCompare(y.name));
+  return l.map(c => {
+    const b = owed(c), paid = L.get(c.id)?.paidAt, sub = b > 0 && c.due ? t('promiseOn', { d: esc(dstr(dueAt(c))) }) : paid ? t('lastPaid', { d: esc(dstr(paid)) }) : b > 0 ? t('neverPaid') : N(c.phone || '');
+    const row = btn(a, `${face(c)}<span><b>${esc(c.name)}</b><small class="${main && late(c) ? 'owe' : ''}">${sub}</small></span><span class="end">${balHtml(b)}</span>`, 'li pic3', `data-id="${esc(c.id)}"`);
+    return main ? `<div class="crow">${row}${btn('entry', `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg><span>${t('gotPay')}</span>`, 'rcv', `data-id="${esc(c.id)}" data-v="got" aria-label="${t('gotPay')}: ${esc(c.name)}"`)}</div>` : row;
+  }).join('') || `<p class="empty">${t(G.c.length ? 'noItem' : 'noCust').replace(t('noItem'), t('none'))}</p>`;
 }
+const pays = () => G.e.filter(e => !e.void && e.dir === 'got').sort((a, b) => b.at - a.at);
+function payRows() {
+  const q = ui.cq.trim().toLowerCase(), l = pays().filter(e => !q || (byId(e.cust)?.name || '').toLowerCase().includes(q)); let day = '';
+  return l.slice(0, ui.nPays).map(e => { const c = byId(e.cust) || { id: '', name: '?' }, d = dayStart(e.at) === dayStart(Date.now()) ? t('today') : dstr(e.at), h = d !== day ? `<h3 class="dayh">${esc(day = d)}</h3>` : ''; return h + btn('entryPage', `${face(c)}<span><b>${esc(c.name)}</b><small>${esc(when(e.at))} · ${t(e.method === 'online' ? 'online' : 'cash')}${e.no ? ' · ' + t('withBill', { n: N(e.no) }) : ''}</small></span><span class="end"><b class="got" dir="ltr">+ ${Rs(e.amt)}</b></span>`, 'li pic3', `data-id="${esc(e.id)}"`); }).join('') + (l.length > ui.nPays ? btn('morePays', t('more'), 'wide') : '') || `<p class="empty">${t('noPays')}</p>`;
+}
+const sumLine = (l, unit = '') => `<div class="eq"><div class="e1"><span>${t('took')}</span><b>${Rs(l.took)}</b></div><i>−</i><div class="e2"><span>${t('paidBack')}</span><b>${Rs(l.paid)}</b></div><i>=</i><div class="e3"><span>${l.bal < 0 ? t('advance') : t('owes')}</span><b>${Rs(Math.abs(l.bal))}</b></div></div>`;
 function custPage(c) {
-  const b = D.owed.get(c.id) || 0, rows = Core.ledger(G, c.id).reverse();
-  show(`<div>${head(esc(c.name))}<div class="sum"><span>${c.phone ? N(c.phone) : ''}</span><span class="end big">${b < 0 ? t('advance') + ' ' : ''}<span class="${b > 0 ? 'owe' : 'got'}">${Rs(Math.abs(b))}</span></span></div>
-  <div class="row">${btn('entry', t('gotPay'), 'go2', `data-id="${esc(c.id)}" data-v="got"`)}${btn('entry', t('gave'), 'red', `data-id="${esc(c.id)}" data-v="gave"`)}</div>${b > 0 ? `<div class="row">${share(t('dues', { c: c.name, s: shopName(), a: rs(b) }), c.phone).replace(t('whatsapp'), t('remind') + ' (WhatsApp)')}</div>` : ''}
-  <div class="list" style="margin:0">${rows.map(r => btn(r.type === 'bill' ? 'showBill' : 'delEntry', `<span><b>${r.type === 'bill' ? t('billNo', { n: N(r.no) }) : t(r.type === 'got' ? 'gotPay' : 'gave')}</b><small>${esc(when(r.at))}${r.note ? ' · ' + esc(r.note === '@opening' ? t('opening') : r.note) : ''}</small></span><span class="end"><b class="${r.type === 'got' ? 'got' : 'owe'}">${Rs(r.amt)}</b><small>${t('balance')} ${Rs(r.bal)}</small></span>`, 'li', `data-id="${esc(r.id)}"`)).join('') || `<p class="empty">${t('noHist')}</p>`}</div>${btn('editCust', t('editCust'), 'plain', `data-id="${esc(c.id)}"`)}</div>`);
+  const l = L.get(c.id) || { rows: [], took: 0, paid: 0, bal: 0 }, id = `data-id="${esc(c.id)}"`;
+  const what = r => r.type === 'bill' ? t('billNo', { n: N(r.no) }) : r.note === '@opening' ? t('oldOwe') : t(r.type === 'got' ? 'gotPay' : 'gave');
+  show(`<div class="fullbox cpage"><div class="chead">${face(c)}<div><h2>${esc(c.name)}</h2><small>${c.phone ? N(c.phone) : ''}</small></div>${btn('editCust', '✎', 'ghost', `${id} aria-label="${t('editCust')}"`)}${btn('close', t('close'), 'ghost')}</div>
+  <div class="grow1">${sumLine(l)}<div class="row tools">${l.bal > 0 ? wa(t('dues', { c: c.name, s: shopName(), a: rs(l.bal) }), c.phone, t('remind')) + btn('promise', `📅 ${c.due ? t('promiseOn', { d: esc(dstr(dueAt(c))) }) : t('promise')}`, late(c) && c.due ? 'owe' : '', id) : ''}${l.rows.length ? btn('statement', `📄 ${t('statement')}`, '', id) : ''}</div>
+  <h3 class="dayh">${t('history')}</h3>${l.rows.length ? `<div class="lrow lrowh"><span>${t('date')}</span><span>${t('udhaar')}</span><span>${t('colGot')}</span><span>${t('balance')}</span></div>${l.rows.slice().reverse().map(r => btn(r.type === 'bill' ? 'showBill' : 'entryPage', `<span><b>${what(r)}</b><small>${esc(dstr(r.at))}${r.note && r.note !== '@opening' ? ' · ' + esc(r.note) : ''}</small></span><span class="owe">${r.type === 'got' ? '' : N(fmt(r.amt))}</span><span class="got">${r.type === 'got' ? N(fmt(r.amt)) : ''}</span><b>${N(fmt(r.bal))}</b>`, `lrow ${r.type === 'got' ? 'isgot' : ''}`, `data-id="${esc(r.id)}"`)).join('')}` : `<p class="empty">${t('noHist')}</p>`}</div>
+  <div class="foot2 duo">${btn('entry', t('gave'), 'red', id + ' data-v="gave"')}${btn('entry', t('gotPay'), 'go2', id + ' data-v="got"')}</div></div>`, 'full');
 }
-const custForm = (c, pickIt) => show(`<form data-f="cust" data-id="${esc(c?.id || '')}" ${pickIt ? 'data-pick="1"' : ''}>${head(t(c ? 'editCust' : 'newCust'))}<div class="inp">${fld('name', t('name'), c?.name, { focus: 1 })}${micBtn('f-name')}</div>${fld('phone', t('phone'), c?.phone, { tel: 1 })}${c ? '' : fld('open', t('opening'), '', { num: 1 })}${err}<button class="pri wide">${t('save')}</button></form>`);
+const wa = (text, phone, label) => `<a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${Core.waPhone(phone, shop().cc || '92')}?text=${encodeURIComponent(text)}">${label}</a>`;
+function entryForm(c, dir) {
+  const b = owed(c), got = dir === 'got', chips = got && b > 0 ? [[b, `${t('full')} ${N(fmt(b))}`], ...[500, 1000, 2000, 5000].filter(n => n < b).map(n => [n, N(fmt(n))])] : [100, 500, 1000, 2000].map(n => [n, N(fmt(n))]);
+  show(`<form data-f="entry" data-id="${esc(c.id)}" data-v="${dir}">${head(t(got ? 'gotPay' : 'gave'))}<div class="whoP">${face(c)}<b>${esc(c.name)}</b><span class="end">${balHtml(b)}</span></div>
+  <label>${t(got ? 'howMuch' : 'howGave')}<input id="f-amt" name="amt" class="huge" inputmode="decimal" dir="ltr" autocomplete="off" placeholder="0" autofocus></label><div class="row amts">${chips.map(([v, x]) => btn('amtChip', x, 'chip', `data-v="${v}"`)).join('')}</div><div class="after" id="after"></div>
+  ${got ? `<div class="seg" role="radiogroup">${['cash', 'online'].map((m, i) => `<label class="rad"><input type="radio" name="method" value="${m}" ${i ? '' : 'checked'}><span>${t(m)}</span></label>`).join('')}</div>` : ''}<details><summary>${t('details')}</summary><div class="two"><label>${t('date')}<input type="date" id="f-date" name="date" value="${isoDay(Date.now())}" max="${isoDay(Date.now())}"></label>${fld('note', t('note'))}</div></details>${err}<button class="${got ? 'go2' : 'red'} wide">${t('save')}</button></form>`);
+  drawAfter($('#dlg form'));
+}
+function drawAfter(f) { const b = owed(byId(f.dataset.id)), a = num(f.elements.amt.value), got = f.dataset.v === 'got', n = Core.r2(got ? b - (a || 0) : b + (a || 0)); $('#after').innerHTML = `<span dir="ltr">${N(fmt(b))} ${got ? '−' : '+'} ${N(fmt(a || 0))} =</span><span><small>${n < 0 ? t('advance') : t('leftAfter')}</small><b class="${n > 0 ? 'owe' : 'got'}">${Rs(Math.abs(n))}</b></span>`; }
+function entryPage(e, fresh) {
+  const c = byId(e.cust), row = (L.get(e.cust)?.rows || []).find(r => r.id === e.id), got = e.dir === 'got', after = row?.bal ?? owed(c), before = Core.r2(after + (got ? e.amt : -e.amt)), side = v => v < 0 ? `${t('advance')} ${Rs(-v)}` : Rs(v);
+  const text = t('payMsg', { c: c.name, s: shopName(), a: rs(e.amt), b: rs(before), l: after < 0 ? `${t('advance')} ${rs(-after)}` : rs(after) });
+  show(`<div>${fresh ? '' : head(t(got ? 'gotPay' : 'gave'))}${fresh ? `<div class="okay"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24"/><path d="M14 25l7 7 14-15"/></svg><h2>${t(got ? 'gotPay' : 'gave')}</h2></div>` : ''}<div class="whoP">${face(c)}<b>${esc(c.name)}</b><span class="mute">${esc(when(e.at))}</span></div>
+  <div class="slip"><div><span>${t('owedBefore')}</span><b>${side(before)}</b></div><div class="${got ? 'got' : 'owe'}"><span>${t(got ? 'gotPay' : 'gave')}</span><b dir="ltr">${got ? '−' : '+'} ${Rs(e.amt)}</b></div><div class="tot"><span>${t('oweNow')}</span><b class="${after > 0 ? 'owe' : 'got'}">${side(after)}</b></div></div>${e.note && e.note !== '@opening' ? `<p class="mute" style="margin:0">${esc(e.note)}</p>` : ''}
+  ${fresh ? btn('cust', t('doneBtn'), 'go2 wide', `data-id="${esc(c.id)}" autofocus`) : ''}${got ? `<div class="row">${share(text, c.phone)}</div>` : ''}${fresh ? '' : btn('delEntry', t('cancelEntry'), 'plain owe', `data-id="${esc(e.id)}"`)}</div>`);
+}
+const custForm = (c, pickIt) => show(`<form data-f="cust" data-id="${esc(c?.id || '')}" ${pickIt ? 'data-pick="1"' : ''}>${head(t(c ? 'editCust' : 'newCust'))}<div class="inp">${fld('name', t('name'), c?.name, { focus: 1 })}${micBtn('f-name')}</div>${fld('phone', t('phone'), c?.phone, { tel: 1 })}${c ? '' : fld('open', t('opening'), '', { num: 1 })}${err}<button class="go2 wide">${t('save')}</button></form>`);
 
 // ---------- stock ----------
 function goods() {
@@ -199,7 +234,13 @@ const kv = (l, v, c = '') => `<div class="kv ${c}"><span>${l}</span><b>${v}</b><
 
 const VIEW = {
   bill: () => { setTimeout(() => $('#total') && sums()); const any = products().length; return `<div class="billing"><div>${any ? `<div class="inp"><input id="find" type="search" placeholder="${t('find')}" aria-label="${t('find')}" value="${esc(ui.q)}" autocomplete="off" enterkeyhint="done">${scanBtn()}${btn('order', `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="lg">${t('say')}</span><span class="sm">${t('speak')}</span>`, 'saybtn')}</div><div class="scroll" id="cats">${catChips('cat', ['all', ...CATS].filter(c => c === 'all' || products().some(p => catOf(p) === c)), ui.cat)}</div>` : ''}<div class="row" id="held">${heldBar()}</div><div id="tiles">${tiles()}</div><div id="go">${goBar()}</div></div><section class="cart ${cartOpen ? 'open' : ''}" id="cart" aria-label="${t('bill')}">${cartHtml()}</section></div>`; },
-  khata: () => { const o = G.c.map(c => D.owed.get(c.id) || 0).filter(b => b > 0); return `<div class="slab"><div class="fig"><span>${t('toCollect')}</span><b>${Rs(o.reduce((a, b) => a + b, 0))}</b><span>${t('fromN', { n: N(o.length) })}</span></div><div class="row">${btn('newCust', t('newCust'), 'pri')}${btn('manyNames', t('manyNames'), 'ghost')}</div></div><input id="cfind" type="search" placeholder="${t('findCust')}" aria-label="${t('findCust')}" value="${esc(ui.cq)}" autocomplete="off"><div class="list khata" id="custs">${custRows(ui.cq, 'cust')}</div>`; },
+  khata: () => {
+    const o = G.c.map(owed).filter(b => b > 0), now = Date.now(), m = new Date(now); m.setDate(1); const got = from => pays().filter(e => e.at >= from).reduce((a, e) => a + e.amt, 0), tab = ui.ktab === 'pays';
+    return `<div class="slab"><div class="fig"><span>${t('toCollect')}</span><b>${Rs(o.reduce((a, b) => a + b, 0))}</b><span>${t('fromN', { n: N(o.length) })}</span></div><div class="mini"><div><span>${t('gotToday')}</span><b>${Rs(got(dayStart(now)))}</b></div><div><span>${t('thisMonth')}</span><b>${Rs(got(dayStart(m)))}</b></div></div></div>
+    <div class="kact">${btn('whoPaid', `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13M6 11l6 6 6-6M4 21h16"/></svg>${t('gotPay')}`, 'go2', o.length || G.c.length ? '' : 'disabled')}${btn('newCust', `<span class="pic">👤</span>${t('newCust')}`, 'pri')}${btn('manyNames', `<span class="pic">👥</span>${t('manyNames')}`)}</div>
+    ${seg('ktab', ui.ktab, [['cust', t('customers')], ['pays', t('payments')]])}<div style="height:10px"></div><input id="cfind" type="search" placeholder="${t('findCust')}" aria-label="${t('findCust')}" value="${esc(ui.cq)}" autocomplete="off">
+    ${tab ? '' : `<div class="scroll">${[['all', 'all', G.c.length], ['owe', 'fOwe', o.length], ['late', 'fLate', G.c.filter(late).length], ['clear', 'fClear', G.c.length - o.length]].map(([v, k, n]) => btn('kf', `<span>${t(k)} ${N(n)}</span>`, 'chip', `data-v="${v}" aria-pressed="${v === ui.kf}"`)).join('')}</div>`}<div class="list ${tab ? '' : 'khata'}" id="custs">${tab ? payRows() : custRows(ui.cq, 'cust')}</div>`;
+  },
   stock: () => { const ps = products(), v = ps.reduce((a, p) => a + Math.max(0, D.stock.get(p.id) || 0) * (p.cost || 0), 0), low = ps.filter(isLow).length, np = ps.filter(p => !(p.price > 0)).length; return `<div class="slab"><div class="fig"><span>${t('stockVal')}</span><b>${Rs(Math.round(v))}</b></div></div>
     <div class="acts">${btn('receive', `<span class="pic">🚚</span>${t('stockIn')}`, 'k-veg', ps.length ? '' : 'disabled')}${btn('prices', `<span class="pic">🏷️</span>${t('prices')}`, 'k-grain', ps.length ? '' : 'disabled')}${btn('ready', `<span class="pic">🛒</span>${t('ready')}`, 'k-snack')}${btn('editItem', `<span class="pic">➕</span>${t('oneItem')}`, 'k-dairy')}${btn('pasteItems', `<span class="pic">📋</span>${t('pasteList')}`, 'k-drink')}${btn('buyList', `<span class="pic">📝</span>${t('buyList')}`, 'k-care')}</div>
     ${np ? btn('prices', t('needPrice', { n: N(np) }), 'pri wide') : ''}${ps.length ? `<div class="row" style="margin-top:14px"><div class="grow"><input id="sfind" type="search" placeholder="${t('find')}" aria-label="${t('find')}" value="${esc(ui.sq)}" autocomplete="off"></div>${btn('low', `<span>${t('lowN')} (${N(low)})</span>`, 'chip', `aria-pressed="${ui.low}"`)}</div>` : ''}<div class="list goods" id="goods">${goods()}</div>`; },
@@ -234,10 +275,14 @@ const ACT = {
   picked: b => { cart.cust = b.dataset.id; hide(); drawCart(); },
   copy: async () => { try { await navigator.clipboard.writeText(shareText); toast(t('copied')); } catch { toast(shareText); } },
   print: b => { $('#print').innerHTML = receiptHtml(byId(b.dataset.id)); window.print(); },
-  showBill: b => receipt(byId(b.dataset.id), 0, false), voidBill: async b => { if (await ask(t('cancelAsk'), t('cancelBill')) && await put({ ...byId(b.dataset.id), void: Date.now() })) { hide(); render(); toast(t('cancelled')); } },
+  showBill: b => receipt(byId(b.dataset.id), 0, false), voidBill: async b => { if (await ask(t('cancelAsk'), t('cancelBill')) && await put(...[byId(b.dataset.id), ...withBill(byId(b.dataset.id))].map(x => ({ ...x, void: Date.now() })))) { hide(); render(); toast(t('cancelled')); } },
   cust: b => custPage(byId(b.dataset.id)), newCust: b => custForm(null, b.dataset.pick), editCust: b => custForm(byId(b.dataset.id)),
-  entry: b => show(`<form data-f="entry" data-id="${esc(b.dataset.id)}" data-v="${b.dataset.v}">${head(t(b.dataset.v === 'got' ? 'gotPay' : 'gave'))}<span>${esc(byId(b.dataset.id).name)} · ${t('balance')} ${Rs(D.owed.get(b.dataset.id) || 0)}</span>${fld('amt', t('amount'), '', { num: 1, focus: 1 })}${b.dataset.v === 'got' ? sel('method', t('moneyIn'), 'cash', [['cash', t('cash')], ['online', t('online')]]) : ''}${fld('note', t('note'))}${err}<button class="pri wide">${t('save')}</button></form>`),
-  delEntry: async b => { const e = byId(b.dataset.id); if (await ask(t('delEntry'), t('remove')) && await put({ ...e, void: Date.now() })) { render(); custPage(byId(e.cust)); } },
+  entry: b => entryForm(byId(b.dataset.id), b.dataset.v), entryPage: b => entryPage(byId(b.dataset.id)), amtChip: b => { b.form.elements.amt.value = fmt(Number(b.dataset.v)); drawAfter(b.form); },
+  whoPaid: () => { show(`<div>${head(t('whoPaid'))}<input id="pfind" data-to="paidBy" type="search" placeholder="${t('findCust')}" aria-label="${t('findCust')}" autocomplete="off"><div class="list" style="margin:0" id="pcusts">${custRows('', 'paidBy')}</div></div>`); }, paidBy: b => entryForm(byId(b.dataset.id), 'got'),
+  ktab: b => { ui.ktab = b.dataset.v; ui.nPays = 40; render(); }, kf: b => { ui.kf = b.dataset.v; render(); }, morePays: () => { ui.nPays += 100; $('#custs').innerHTML = payRows(); },
+  promise: b => { const c = byId(b.dataset.id); show(`<form data-f="promise" data-id="${esc(c.id)}">${head(t('promise'))}<label>${t('promiseHint')}<input type="date" id="f-due" name="due" value="${esc(c.due || '')}"></label>${err}<button class="go2 wide">${t('save')}</button></form>`); },
+  statement: b => { const c = byId(b.dataset.id), l = L.get(c.id), text = [`${shopName()} · ${c.name}`, '', ...l.rows.slice(-25).map(r => `${dstr(r.at)}  ${r.type === 'got' ? '− ' + rs(r.amt) + ' ' + t('gotPay') : '+ ' + rs(r.amt) + ' ' + (r.type === 'bill' ? t('billNo', { n: r.no }) : r.note === '@opening' ? t('oldOwe') : t('udhaar'))}  = ${rs(r.bal)}`), '', `${t('took')}: ${rs(l.took)}`, `${t('paidBack')}: ${rs(l.paid)}`, `${l.bal < 0 ? t('advance') : t('owes')}: ${rs(Math.abs(l.bal))}`].join('\n'); show(`<div>${head(t('statement'))}<pre class="rcpt" dir="auto">${esc(text)}</pre><div class="row">${share(text, c.phone)}</div>${btn('cust', t('back'), 'plain', `data-id="${esc(c.id)}"`)}</div>`); },
+  delEntry: async b => { const e = byId(b.dataset.id); if (await ask(t('delEntry'), t('cancelEntry')) && await put({ ...e, void: Date.now() })) { render(); custPage(byId(e.cust)); } },
   item: b => itemPage(byId(b.dataset.id)), editItem: b => itemForm(byId(b.dataset.id)), low: () => { ui.low = !ui.low; render(); },
   move: b => { const p = byId(b.dataset.id), v = b.dataset.v, u = ` (${t(p.unit)})`; show(`<form data-f="move" data-id="${esc(p.id)}" data-v="${v}">${head(t({ in: 'stockIn', adj: 'fixCount', dmg: 'damaged' }[v]))}<span>${esc(pname(p))} · ${t('left', { q: N(qtyFmt(D.stock.get(p.id) || 0)), u: t(p.unit) })}</span>${fld('qty', t(v === 'adj' ? 'nowHave' : 'qty') + u, '', { num: 1, focus: 1 })}${v === 'in' ? `<div class="two">${fld('cost', t('cost'), p.cost || '', { num: 1, small: t('per', { u: t(p.unit) }) })}${fld('price', t('price'), p.price || '', { num: 1, small: t('per', { u: t(p.unit) }) })}</div>` : ''}${err}<button class="pri wide">${t('save')}</button></form>`); },
   delItem: async b => { if (await ask(t('delItem'), t('remove')) && await put({ ...byId(b.dataset.id), off: true })) { cart.items = cart.items.filter(l => l.pid !== b.dataset.id); mem.set('cart', cart); hide(); render(); } },
@@ -263,7 +308,12 @@ const FORM = {
     if (!await put(c, ...(open ? [{ id: uid(), k: 'e', cust: c.id, dir: 'gave', amt: open, note: '@opening', at: Date.now() }] : []))) return;
     if (f.dataset.pick) { cart.cust = c.id; hide(); drawCart(); } else { render(); custPage(c); }
   },
-  entry: async f => { const a = readNum(f, 'amt'), c = byId(f.dataset.id); if (await put({ id: uid(), k: 'e', cust: c.id, dir: f.dataset.v, amt: a, method: f.elements.method?.value || 'cash', note: f.elements.note.value.trim(), at: Date.now() })) { render(); custPage(c); toast(t('done')); } },
+  entry: async f => {
+    const a = readNum(f, 'amt'), c = byId(f.dataset.id), v = f.elements, day = v.date.value, today = isoDay(Date.now()); if (!day || day > today) { $('details', f).open = true; throw new Bad(t('badDate')); }
+    const e = { id: uid(), k: 'e', cust: c.id, dir: f.dataset.v, amt: Core.r2(a), method: v.method?.value || 'cash', note: v.note.value.trim(), at: day === today ? Date.now() : new Date(day + 'T12:00').getTime() };
+    if (await put(e, ...(e.dir === 'got' && c.due && owed(c) - e.amt <= 0 ? [{ ...c, due: '' }] : []))) { render(); entryPage(e, true); }
+  },
+  promise: async f => { const c = byId(f.dataset.id); if (await put({ ...c, due: f.elements.due.value })) { render(); custPage(byId(c.id)); } },
   item: async f => {
     const old = byId(f.dataset.id), v = f.elements, code = v.code.value.trim(), p = { ...old, id: old?.id || uid(), k: 'p', name: readText(f, 'name'), ur: v.ur.value.trim(), unit: v.unit.value, cat: v.cat.value, cost: readNum(f, 'cost', 0), price: readNum(f, 'price'), low: readNum(f, 'low', 0), code, img: f.dataset.img || '' }, open = old ? 0 : readNum(f, 'open', 0);
     if (code && products().some(x => x.code === code && x.id !== p.id)) { $('details', f).open = true; v.code.focus(); throw new Bad(t('dupCode')); }
@@ -287,7 +337,7 @@ addEventListener('submit', async e => {
 });
 addEventListener('input', e => {
   const i = e.target, v = i.value;
-  if (i.id === 'find') { ui.q = v; $('#tiles').innerHTML = tiles(); } else if (i.id === 'cfind') { ui.cq = v; $('#custs').innerHTML = custRows(v, 'cust'); } else if (i.id === 'pfind') $('#pcusts').innerHTML = custRows(v, 'picked'); else if (i.id === 'sfind') { ui.sq = v; $('#goods').innerHTML = goods(); }
+  if (i.id === 'find') { ui.q = v; $('#tiles').innerHTML = tiles(); } else if (i.id === 'cfind') { ui.cq = v; $('#custs').innerHTML = ui.ktab === 'pays' ? payRows() : custRows(v, 'cust'); } else if (i.id === 'pfind') $('#pcusts').innerHTML = custRows(v, i.dataset.to || 'picked'); else if (i.form?.dataset.f === 'entry' && i.name === 'amt') drawAfter(i.form); else if (i.id === 'sfind') { ui.sq = v; $('#goods').innerHTML = goods(); }
   else if (i.closest('#cart')) { cart[i.name] = v; mem.set('cart', cart); $('#carterr').textContent = ''; sums(); }
   else if (i.form?.dataset.f === 'qty') { const f = i.form, x = f.elements, pr = num(x.price.value); if (i.name === 'rs') f.dataset.rs = 1; if (i.name === 'qty') delete f.dataset.rs; if (f.dataset.rs) x.qty.value = num(x.rs.value) > 0 && pr > 0 ? qtyFmt(Core.qtyForRupees(num(x.rs.value), pr)) : ''; else x.rs.value = num(x.qty.value) > 0 && pr > 0 ? Core.r2(num(x.qty.value) * pr) : ''; }
 });

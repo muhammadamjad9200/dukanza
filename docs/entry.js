@@ -49,10 +49,13 @@ let picked = new Map(), pickCat = 'all', pickQ = '';
 function readyList() { picked = new Map(); pickCat = 'all'; pickQ = ''; show(`<div class="fullbox">${head(t('ready'), 'closeFull')}<p style="margin:0">${t('readyWhy')}</p><div class="inp"><input id="pickq" type="search" placeholder="${t('find')}" aria-label="${t('find')}" autocomplete="off">${micBtn('pickq')}</div><div class="scroll" id="pickcats"></div><div class="grow1" id="pickgrid"></div><div class="foot2">${btn('pickNext', '', 'go2 wide')}</div></div>`, 'full'); drawPick(); }
 function drawPick() {
   const q = pickQ.trim(), have = new Set(products().map(p => Words.plain(p.name))), ql = Words.plain(q), qk = Words.words(q).map(Words.key).join(' ');
-  const list = CATALOG.filter(c => (q || pickCat === 'all' || c.cat === pickCat) && (!q || [c.name, c.ur, c.alt].some(s => Words.plain(s).includes(ql)) || Words.words(c.name + ' ' + c.alt).map(Words.key).join(' ').includes(qk)));
+  const list = CATALOG.filter(c => (q || pickCat === 'all' || c.cat === pickCat) && (!q || (c.hay ||= Words.plain(`${c.name} ${c.ur} ${c.alt} `) + Words.words(c.name + ' ' + c.alt).map(Words.key).join(' ')).includes(ql) || c.hay.includes(qk)));
   const extra = [...picked.values()].filter(c => c.own && (!q || Words.plain(c.name).includes(ql)));
+  const tile = c => { const had = have.has(Words.plain(c.name)), on = picked.has(c.name); return `<button type="button" data-a="pick" data-n="${esc(c.name)}" class="tile k-${c.cat}${on ? ' on' : ''}" aria-pressed="${on}" ${had ? 'disabled' : ''}><span class="pic">${picHtml(c.pic)}</span><span class="nm">${esc(lang === 'ur' && c.ur ? c.ur : c.name)}</span>${had ? `<small>${t('added')}</small>` : ''}${on ? '<span class="count">✓</span>' : ''}</button>`; };
+  const block = (title, l) => l.length ? `<h3 class="dayh">${title}</h3><div class="tiles">${l.map(tile).join('')}</div>` : '';
   $('#pickcats').innerHTML = catChips('pickCat', ['all', ...CATS], pickCat);
-  $('#pickgrid').innerHTML = `<div class="tiles">${[...extra, ...list].map(c => { const had = have.has(Words.plain(c.name)), on = picked.has(c.name); return `<button type="button" data-a="pick" data-n="${esc(c.name)}" class="tile k-${c.cat}${on ? ' on' : ''}" aria-pressed="${on}" ${had ? 'disabled' : ''}><span class="pic">${picHtml(c.pic)}</span><span class="nm">${esc(lang === 'ur' && c.ur ? c.ur : c.name)}</span>${had ? `<small>${t('added')}</small>` : ''}${on ? '<span class="count">✓</span>' : ''}</button>`; }).join('')}${q.length > 1 && !have.has(ql) && !list.some(c => Words.plain(c.name) === ql) && !extra.some(c => Words.plain(c.name) === ql) ? btn('pickOwn', `<span class="nm">${t('addNamed', { x: esc(q) })}</span>`, 'tile new') : ''}</div>`;
+  $('#pickgrid').innerHTML = (q.length > 1 && !have.has(ql) && ![...list, ...extra].some(c => Words.plain(c.name) === ql) ? btn('pickOwn', `➕ ${t('addNamed', { x: esc(q) })}`, 'pri wide') : '') + (extra.length ? `<div class="tiles" style="margin-top:10px">${extra.map(tile).join('')}</div>` : '')
+    + (q ? `<div class="tiles" style="margin-top:10px">${list.map(tile).join('')}</div>` : pickCat === 'all' ? CATS.map(k => block(`${CATPIC[k]} ${t(k)}`, [...list.filter(c => c.cat === k && c.brand), ...list.filter(c => c.cat === k && !c.brand)])).join('') : block(t('brands'), list.filter(c => c.brand)) + block(t('common'), list.filter(c => !c.brand)));
   const b = $('[data-a=pickNext]'); b.textContent = t('nextN', { n: picked.size }); b.disabled = !picked.size;
 }
 const fromName = name => { const g = Words.guess(name, CATALOG), exact = g && Words.plain(g.name) === Words.plain(name); return { name, ur: exact ? g.ur : '', unit: g?.unit || 'pcs', cat: g?.cat || 'other', pic: g?.pic || CATPIC.other }; };
@@ -66,10 +69,12 @@ function sheet(mode, list) {
   show(`<form data-f="sheet" data-mode="${mode}" class="fullbox">${head(t(title), 'closeFull')}${names ? `<div class="row">${canContacts ? btn('contacts', t('contacts'), 'pri') : ''}${btn('pasteNames', t('pasteList'))}</div>` : list.length > 6 && mode !== 'new' ? `<input id="rowq" type="search" placeholder="${t('find')}" aria-label="${t('find')}" autocomplete="off">` : ''}
   <div class="grow1"><div class="sr c${COLS[mode].length} shead"><span>${t('name')}</span>${COLS[mode].map(c => `<span>${t(c[1])}</span>`).join('')}</div><div id="rows">${rowsHtml(mode)}</div>${names ? btn('moreRows', t('moreRows'), 'wide') : ''}</div><div class="foot2">${err}<button class="go2 wide">${t('saveAll')}</button></div></form>`, 'full');
   if (names && rows.some(r => r.name)) $('#dlg').dataset.dirty = 1;
-  if (mode !== 'names') $('#rows input')?.focus();
+  if (mode !== 'names') $('#rows input:not(.ttl)')?.focus();
 }
-const rowsHtml = mode => rows.map((r, i) => `<div class="sr c${COLS[mode].length}" data-i="${i}">${mode === 'names' ? `<input name="name-${i}" value="${esc(r.name || '')}" aria-label="${t('name')}" placeholder="${t('name')}" autocomplete="off" enterkeyhint="next">` : `<span class="who2">${pic(r)}<span>${esc(pname(r))}${mode === 'new' ? `<select name="unit-${i}" aria-label="${t('unit')}">${UNITLIST.map(u => `<option value="${u}" ${u === r.unit ? 'selected' : ''}>${t(u)}</option>`).join('')}</select>` : `<small>${t('per', { u: t(r.unit) })}</small>`}</span></span>`}${COLS[mode].map(([c, l]) => cell(i, c, mode === 'in' && c === 'qty' ? '' : r[c], `${pname(r) || ''} ${t(l)}`)).join('')}</div>`).join('');
+const rowsHtml = mode => rows.map((r, i) => `<div class="sr c${COLS[mode].length}" data-i="${i}">${mode === 'names' ? `<input name="name-${i}" value="${esc(r.name || '')}" aria-label="${t('name')}" placeholder="${t('name')}" autocomplete="off" enterkeyhint="next">` : `<span class="who2">${pic(r)}<span>${mode === 'new' ? `<input name="title-${i}" class="ttl" value="${esc(r.name)}" aria-label="${t('name')}" autocomplete="off" enterkeyhint="next"><span class="szs"><select name="unit-${i}" aria-label="${t('unit')}">${UNITLIST.map(u => `<option value="${u}" ${u === r.unit ? 'selected' : ''}>${t(u)}</option>`).join('')}</select>${btn('another', `+ ${t('another')}`, 'szb', `data-i="${i}"`)}</span>` : `${esc(pname(r))}<small>${t('per', { u: t(r.unit) })}</small>`}</span></span>`}${COLS[mode].map(([c, l]) => cell(i, c, mode === 'in' && c === 'qty' ? '' : r[c], `${pname(r) || ''} ${t(l)}`)).join('')}</div>`).join('');
 const readRows = f => rows.forEach((r, i) => { for (const k of ['name', 'phone', 'open']) if (f.elements[`${k}-${i}`]) r[k] = f.elements[`${k}-${i}`].value.trim(); });
+const readNew = f => rows.forEach((r, i) => { r.name = f.elements[`title-${i}`].value.trim(); r.unit = f.elements[`unit-${i}`].value; for (const k of ['cost', 'price', 'qty']) r[k] = f.elements[`${k}-${i}`].value.trim(); });
+const urFor = r => !r.base || r.name === r.base ? r.ur || '' : r.name.startsWith(sizeless(r.base)) && r.ur ? `${r.ur.replace(/\s*\d.*$/, '')} ${r.name.slice(sizeless(r.base).length).trim()}`.trim() : '', sizeless = n => n.replace(/\s*\d[\d.]*\s*(l|kg|ml|g|gm|ltr|litre)?$/i, '');
 const blankRows = n => Array.from({ length: n }, () => ({ name: '', phone: '', open: '' }));
 const samePhone = (a, b) => a && b && Core.waPhone(a, shop().cc || '92') === Core.waPhone(b, shop().cc || '92');
 
@@ -88,7 +93,7 @@ Object.assign(ACT, {
   ready: readyList, pickCat: b => { pickCat = b.dataset.v; pickQ = ''; $('#pickq').value = ''; const x = $('#pickcats').scrollLeft; drawPick(); $('#pickcats').scrollLeft = x; $('#pickgrid').scrollTop = 0; },
   pick: b => { const n = b.dataset.n; if (picked.has(n)) picked.delete(n); else picked.set(n, CATALOG.find(c => c.name === n)); $('#dlg').dataset.dirty = 1; drawPick(); },
   pickOwn: () => { const n = pickQ.trim(); picked.set(n, { ...fromName(n), own: true }); pickQ = ''; $('#pickq').value = ''; $('#dlg').dataset.dirty = 1; drawPick(); },
-  pickNext: () => { sheet('new', [...picked.values()].map(({ name, ur, unit, cat }) => ({ name, ur, unit, cat }))); $('#dlg').dataset.dirty = 1; },
+  pickNext: () => { sheet('new', [...picked.values()].map(({ name, ur, unit, cat }) => ({ name, base: name, ur, unit, cat }))); $('#dlg').dataset.dirty = 1; },
   prices: () => sheet('price', products().sort((a, b) => (a.price > 0) - (b.price > 0) || pname(a).localeCompare(pname(b)))),
   receive: () => sheet('in', products().sort((a, b) => isLow(b) - isLow(a) || pname(a).localeCompare(pname(b)))),
   manyNames: () => sheet('names', blankRows(8)), moreRows: () => { readRows($('#dlg form')); rows.push(...blankRows(8)); $('#rows').innerHTML = rowsHtml('names'); },
@@ -99,6 +104,7 @@ Object.assign(ACT, {
     for (const c of l) { const name = (c.name?.[0] || '').trim(), phone = (c.tel?.[0] || '').trim(); if (name && ![...G.c, ...keep].some(x => samePhone(x.phone, phone))) keep.push({ name, phone, open: '' }); }
     sheet('names', [...keep, ...blankRows(2)]);
   },
+  another: b => { const f = b.form, i = Number(b.dataset.i); readNew(f); const r = rows[i]; rows.splice(i + 1, 0, { ...r, base: r.base || r.name, name: sizeless(r.name) + ' ', cost: '', price: '', qty: '' }); $('#rows').innerHTML = rowsHtml('new'); $('#dlg').dataset.dirty = 1; const e = f.elements[`title-${i + 1}`]; e.focus(); e.setSelectionRange(e.value.length, e.value.length); },
   closeFull: async () => { if (!$('#dlg').dataset.dirty || await ask(t('lose'), t('close'))) hide(); },
   buyList: () => {
     const l = products().filter(isLow), text = [`${t('buyList')} · ${shopName()}`, '', ...l.map(p => `• ${pname(p)} (${t('left', { q: qtyFmt(Math.max(0, D.stock.get(p.id) || 0)), u: t(p.unit) })})`)].join('\n');
@@ -117,12 +123,13 @@ Object.assign(FORM, {
     if (mode === 'names') {
       readRows(f); const seen = new Set(G.c.map(c => Words.plain(c.name)));
       rows.forEach((r, i) => { const open = get('open', i); if (!r.name) { if (r.phone || open) { f.elements[`name-${i}`].focus(); throw new Bad(t('needName')); } return; } const k = Words.plain(r.name); if (seen.has(k)) { f.elements[`name-${i}`].focus(); throw new Bad(t('sameName')); } seen.add(k); const id = uid(); n++; out.push({ id, k: 'c', name: r.name, phone: r.phone }); if (open) out.push({ id: uid(), k: 'e', cust: id, dir: 'gave', amt: open, note: '@opening', at }); });
-    } else rows.forEach((r, i) => {
+    } else { const have = new Set(products().map(p => Words.plain(p.name))); if (mode === 'new') readNew(f); rows.forEach((r, i) => {
+      if (mode === 'new') { const e = f.elements[`title-${i}`], k = Words.plain(r.name); if (!r.name) { e.focus(); throw new Bad(t('needName')); } if (have.has(k)) { e.focus(); throw new Bad(`${t('sameItem')}: ${r.name}`); } have.add(k); }
       const cost = get('cost', i), price = mode === 'in' ? r.price : get('price', i), qty = mode === 'price' ? 0 : get('qty', i);
-      if (mode === 'new') { const id = uid(); n++; out.push({ id, k: 'p', name: r.name, ur: r.ur || '', unit: f.elements[`unit-${i}`].value, cat: r.cat, code: '', low: 0, cost, price }); if (qty) out.push({ id: uid(), k: 'm', pid: id, type: 'open', qty, cost, at }); }
+      if (mode === 'new') { const id = uid(); n++; out.push({ id, k: 'p', name: r.name, ur: urFor(r), unit: r.unit, cat: r.cat, code: '', low: 0, cost, price }); if (qty) out.push({ id: uid(), k: 'm', pid: id, type: 'open', qty, cost, at }); }
       else if (mode === 'price') { if (cost !== (r.cost || 0) || price !== (r.price || 0)) { n++; out.push({ ...byId(r.id), cost, price }); } }
       else if (qty) { n++; out.push({ id: uid(), k: 'm', pid: r.id, type: 'in', qty, cost: cost || r.cost, at }); if (cost && cost !== r.cost) out.push({ ...byId(r.id), cost }); }
-    });
+    }); }
     if (out.length && !await put(...out)) return; hide(); if (mode === 'new') { ui.cat = 'all'; ui.q = ''; } render(); if (n) toast(t('savedN', { n }));
   },
 });
@@ -137,7 +144,7 @@ addEventListener('input', e => {
 addEventListener('change', async e => { if (e.target.id === 'photo' && e.target.files[0]) { const f = e.target.form; try { f.dataset.img = await shrink(e.target.files[0]); drawFormPic(f); } catch { toast(t('saveFail')); } e.target.value = ''; } });
 addEventListener('keydown', e => { // Enter goes to the next box, like a calculator, instead of saving half a list
   if (e.key !== 'Enter' || !e.target.matches?.('#rows input')) return; e.preventDefault();
-  const all = [...document.querySelectorAll('#rows input')].filter(x => !x.closest('[hidden]')); (all[all.indexOf(e.target) + 1] || $('#dlg .foot2 button')).focus();
+  const all = [...document.querySelectorAll('#rows input:not(.ttl)')].filter(x => !x.closest('[hidden]')); (all[all.indexOf(e.target) + 1] || $('#dlg .foot2 button')).focus();
 });
 $('#dlg').addEventListener('cancel', e => { if ($('#dlg').dataset.dirty) { e.preventDefault(); ACT.closeFull(); } });
 $('#dlg').addEventListener('close', () => { stopMic(); $('#dlg').className = ''; delete $('#dlg').dataset.dirty; });

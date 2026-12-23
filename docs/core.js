@@ -63,16 +63,26 @@
     return { stock, owed, last, counted, nextNo: no + 1 };
   }
 
-  // One customer's history, oldest first, with the balance after each line.
-  function ledger(g, cust) {
-    const rows = [];
-    for (const s of g.s) if (s.cust === cust && !s.void && s.total !== s.paid) rows.push({ id: s.id, type: 'bill', at: s.at, amt: r2(s.total - s.paid), no: s.no });
-    for (const e of g.e) if (e.cust === cust && !e.void) rows.push({ id: e.id, type: e.dir, at: e.at, amt: e.amt, note: e.note });
-    rows.sort((a, b) => a.at - b.at);
-    let bal = 0;
-    for (const r of rows) r.bal = bal = r2(bal + (r.type === 'got' ? -r.amt : r.amt));
-    return rows;
+  // Every customer's history, oldest first, with the balance after each line, and what it adds up to:
+  // took (all udhaar) - paid (all money received) = bal. since: when they last went from clear to owing. paidAt: last payment.
+  function ledgers(g) {
+    const out = new Map(), of = id => { let l = out.get(id); if (!l) out.set(id, l = { rows: [], took: 0, paid: 0, bal: 0, since: 0, paidAt: 0 }); return l; };
+    for (const s of g.s) if (s.cust && !s.void) { if (s.total !== s.paid) of(s.cust).rows.push({ id: s.id, type: 'bill', at: s.at, amt: r2(s.total - s.paid), no: s.no }); if (s.paid > 0) { const l = of(s.cust); l.paidAt = Math.max(l.paidAt, s.at); } }
+    for (const e of g.e) if (!e.void) of(e.cust).rows.push({ id: e.id, type: e.dir, at: e.at, amt: e.amt, note: e.note, method: e.method });
+    for (const l of out.values()) {
+      l.rows.sort((a, b) => a.at - b.at);
+      for (const r of l.rows) {
+        const was = l.bal, got = r.type === 'got'; if (got) { l.paid = r2(l.paid + r.amt); l.paidAt = Math.max(l.paidAt, r.at); } else l.took = r2(l.took + r.amt);
+        r.bal = l.bal = r2(was + (got ? -r.amt : r.amt)); if (was <= 0 && l.bal > 0) l.since = r.at;
+      }
+    }
+    return out;
   }
+  const ledger = (g, cust) => ledgers(g).get(cust)?.rows || [];
+  // Late: the promised date has gone by. With no promise: no payment for 30 days while owing.
+  const isLate = (l, due, now) => !!l && l.bal > 0 && (due ? dayStart(now) > dayStart(new Date(due + 'T12:00').getTime()) : now - Math.max(l.paidAt, l.since) > 30 * 864e5);
+  // Money given at the counter pays today's bill first; what is over comes off the old udhaar.
+  function splitPaid(given, total, old) { const bill = Math.min(given, total), extra = r2(given - bill); return { bill, extra, left: r2(old + total - given), tooMuch: extra > Math.max(0, old) }; }
 
   // from <= at < to. Profit counts what an item cost when it was sold, not when the stock was bought.
   function report(g, from, to) {
@@ -126,7 +136,8 @@
       if (!r || typeof r.id !== 'string' || !r.id || ids.has(r.id) || !KINDS.includes(r.k)) bad();
       ids.add(r.id);
       if (r.k === 'p' && !(typeof r.name === 'string' && n(r.price) && n(r.cost) && (!r.img || /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(r.img)))) bad();
-      if (r.k === 'c' && typeof r.name !== 'string') bad();
+      if (r.k === 'c' && !(typeof r.name === 'string' && (!r.due || /^\d{4}-\d\d-\d\d$/.test(r.due)))) bad();
+      if ((r.k === 's' || r.k === 'e') && r.no !== undefined && !n(r.no)) bad();
       if (r.k === 's' && !(n(r.at) && n(r.total) && n(r.paid) && Array.isArray(r.items) && r.items.every(l => l && n(l.qty) && n(l.price)))) bad();
       if ((r.k === 'e' || r.k === 'x') && !(n(r.at) && n(r.amt))) bad();
       if (r.k === 'm' && !(n(r.at) && n(r.qty))) bad();
@@ -134,6 +145,6 @@
     return b.records;
   }
 
-  const api = { KINDS, r2, r3, num, fmt, qtyFmt, isLoose, lineAmt, qtyForRupees, billTotals, group, derive, ledger, report, dayStart, waPhone, readBackup };
+  const api = { KINDS, r2, r3, num, fmt, qtyFmt, isLoose, lineAmt, qtyForRupees, billTotals, group, derive, ledger, ledgers, isLate, splitPaid, report, dayStart, waPhone, readBackup };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);
