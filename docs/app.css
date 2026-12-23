@@ -24,7 +24,7 @@ label{display:grid;gap:2px;font-weight:600}label small{font-weight:400;color:var
 
 #app{min-height:100%;display:grid;grid-template:auto auto 1fr auto/minmax(0,1fr);grid-template-areas:"h" "b" "m" "n"}
 header{grid-area:h;background:var(--red);color:#fff;display:flex;align-items:center;gap:12px;padding:10px 16px}
-header h1{font-size:24px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .who{flex:1}header .who small{display:block;font:600 14px/1.2 var(--head);color:var(--tag)}header h1{font-size:23px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg{display:flex;gap:3px;border-radius:12px;padding:3px;background:var(--soft)}.seg button{flex:1;background:none;padding-inline:12px;min-height:44px;white-space:nowrap}.seg [aria-pressed=true]{background:var(--ink);color:var(--bg)}
 header .seg{background:#0003;flex:none}header .seg button{color:#fff;font-size:14px;padding-inline:9px}header .seg [aria-pressed=true]{background:#fff;color:#a5142c}
 #bars{grid-area:b}.bar{background:var(--tag);color:var(--tagink);padding:6px 16px;display:flex;align-items:center;gap:6px 14px;font-weight:600;flex-wrap:wrap}.bar span{flex:1 1 170px}.bar button{background:var(--tagink);color:#fff}

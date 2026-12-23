@@ -1,4 +1,4 @@
-# Karyana Khata
+# Dukanza
 
 Billing, udhaar khata, stock and profit for a small karyana store. Works on phone and computer, without internet once it has been opened, in English, Roman Urdu and Urdu.
 
